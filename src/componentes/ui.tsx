@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type Rea
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ChevronLeft, Loader2 } from 'lucide-react'
 import { useAviso } from '../lib/aviso'
-import { distanciaHasta } from '../lib/navegacion'
+import { distanciaHasta, programarAlVolver } from '../lib/navegacion'
 
 export function cx(...clases: (string | false | null | undefined)[]): string {
   return clases.filter(Boolean).join(' ')
@@ -30,6 +30,28 @@ export function useIrA(): (destino: string) => void {
     const n = distanciaHasta(destino)
     if (n > 0) navigate(-n)
     else navigate(destino, { replace: true })
+  }
+}
+
+/** Abre `rutas` en orden: la primera en lugar de la pantalla actual, las demás encima. */
+export function abrirRutas(navigate: ReturnType<typeof useNavigate>, rutas: string[]): void {
+  const [primera, ...resto] = rutas
+  if (!primera) return
+  navigate(primera, { replace: true })
+  for (const r of resto) navigate(r)
+}
+
+/**
+ * Saca de la pila la pantalla actual y las `debajo` que tiene abajo, y abre `rutas` en su
+ * lugar. Para no dejar a mano del "atrás" pantallas que ya no corresponden.
+ */
+export function useReemplazarPila(): (debajo: number, rutas: string[]) => void {
+  const navigate = useNavigate()
+  return (debajo, rutas) => {
+    if (debajo <= 0) return abrirRutas(navigate, rutas)
+    // El navegador vuelve de forma asíncrona: las rutas se abren al llegar (ver App).
+    programarAlVolver(rutas)
+    navigate(-debajo)
   }
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { HashRouter, Route, Routes, useLocation, useNavigationType, useParams } from 'react-router-dom'
-import { Avisos, NoEncontrado } from './componentes/ui'
+import { HashRouter, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom'
+import { Avisos, NoEncontrado, abrirRutas } from './componentes/ui'
 import Inicio from './pantallas/Inicio'
 import AlumnoPage from './pantallas/AlumnoPage'
 import SesionPage from './pantallas/SesionPage'
@@ -8,7 +8,7 @@ import RutinaEditor from './pantallas/RutinaEditor'
 import NuevaRutina from './pantallas/NuevaRutina'
 import { ProgresoAlumno, ProgresoEjercicio } from './pantallas/ProgresoPage'
 import Ajustes from './pantallas/Ajustes'
-import { registrarNavegacion } from './lib/navegacion'
+import { registrarNavegacion, tomarAlVolver } from './lib/navegacion'
 
 /**
  * Pantalla nueva: arriba. Al volver atrás: donde había quedado (p. ej. la lista de
@@ -65,6 +65,19 @@ function Scroll() {
   return null
 }
 
+// Termina un `useReemplazarPila`: llegado el "atrás", abre las pantallas que quedaron pendientes.
+function AlVolver() {
+  const location = useLocation()
+  const tipo = useNavigationType()
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (tipo !== 'POP') return
+    const rutas = tomarAlVolver()
+    if (rutas) abrirRutas(navigate, rutas)
+  }, [location.key, tipo, navigate])
+  return null
+}
+
 // Al pasar de un alumno a otro se monta una pantalla nueva: nada del anterior queda colgado.
 function SesionPorAlumno() {
   const { alumnoId, diaId } = useParams()
@@ -77,6 +90,7 @@ export default function App() {
   return (
     <HashRouter>
       <Scroll />
+      <AlVolver />
       <Routes>
         <Route path="/" element={<Inicio />} />
         <Route path="/alumno/:alumnoId" element={<AlumnoPage />} />

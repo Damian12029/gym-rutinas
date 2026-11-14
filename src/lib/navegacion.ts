@@ -42,3 +42,26 @@ export function distanciaHasta(ruta: string): number {
   for (let i = actual - 1; i >= 0; i--) if (pila[i].ruta === ruta) return actual - i
   return 0
 }
+
+// Pantallas a abrir cuando termine un "atrás" de varias pantallas (ver `reemplazarDesde`).
+let alVolver: string[] | null = null
+
+/**
+ * Cuántas pantallas seguidas de `prefijo` hay debajo de la actual (sin contarla).
+ * Sirve para sacar de la pila las pantallas que dejaron de tener sentido.
+ */
+export function pantallasDebajoCon(prefijo: string): number {
+  let n = 0
+  for (let i = actual - 1; i >= 0 && (pila[i].ruta === prefijo || pila[i].ruta.startsWith(`${prefijo}/`)); i--) n++
+  return n
+}
+
+export function programarAlVolver(rutas: string[]): void {
+  alVolver = rutas
+}
+
+export function tomarAlVolver(): string[] | null {
+  const rutas = alVolver
+  alVolver = null
+  return rutas
+}

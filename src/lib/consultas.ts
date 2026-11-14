@@ -64,6 +64,23 @@ export function useRegistrosAlumno(alumnoId: string | undefined): Registro[] | u
   return useLiveQuery(async () => (alumnoId ? await db.registros.where('alumnoId').equals(alumnoId).toArray() : []), [alumnoId])
 }
 
+export interface ResumenRutina {
+  /** Días distintos con algo anotado en ejercicios de esta rutina. */
+  entrenamientos: number
+  desde?: string
+  hasta?: string
+}
+
+/** Cuánto se usó una rutina, según lo anotado en sus ejercicios. */
+export function resumenRutina(rutina: Rutina, registros: Registro[]): ResumenRutina {
+  const ids = new Set(rutina.dias.flatMap((d) => d.ejercicios.map((e) => e.id)))
+  const fechas = new Set<string>()
+  for (const r of registros) if (ids.has(r.ejercicioId)) fechas.add(r.fecha)
+  if (fechas.size === 0) return { entrenamientos: 0 }
+  const orden = [...fechas].sort()
+  return { entrenamientos: orden.length, desde: orden[0], hasta: orden[orden.length - 1] }
+}
+
 export interface HistorialEjercicio {
   clave: string
   nombre: string

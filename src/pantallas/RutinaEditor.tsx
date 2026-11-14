@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
+import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import EjercicioForm from '../componentes/EjercicioForm'
 import { useAlumno } from '../lib/consultas'
 import {
@@ -52,7 +52,16 @@ export default function RutinaEditor() {
     <>
       <Encabezado titulo="Editar rutina" subtitulo={alumno.nombre} volverA={`/alumno/${aId}`} />
       <Pagina>
-        {!rutina.activa && (
+        {rutina.activa ? (
+          <Link to={`/alumno/${aId}/nueva-rutina`} className="mb-4 flex items-center gap-3 rounded-2xl border border-borde bg-sup px-4 py-3 active:bg-sup-2">
+            <RefreshCw className="h-5 w-5 shrink-0 text-acento" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">¿Le cambiaste la rutina?</span>
+              <span className="block text-sm text-texto-3">Cargá la nueva: esta pasa al historial con todo lo anotado.</span>
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
+          </Link>
+        ) : (
           <div className="mb-4 rounded-2xl bg-acento-suave px-4 py-3">
             <p className="text-sm">Esta rutina no es la que usa ahora {alumno.nombre}.</p>
             <Boton
@@ -214,7 +223,11 @@ export default function RutinaEditor() {
       <Confirmar
         abierta={borrarRut}
         titulo={`¿Borrar la rutina "${rutina.nombre}"?`}
-        texto="Se borra la rutina. Lo ya anotado se conserva en Progreso."
+        texto={
+          rutina.activa
+            ? 'Si le cambiaste la rutina, no hace falta borrarla: con "¿Le cambiaste la rutina?" (arriba de todo) queda en el historial. Si la borrás, lo anotado se conserva en Progreso.'
+            : 'Sale del historial. Lo ya anotado se conserva en Progreso.'
+        }
         accion="Borrar rutina"
         onCerrar={() => setBorrarRut(false)}
         onConfirmar={async () => {

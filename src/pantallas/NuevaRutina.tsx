@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { ClipboardPaste } from 'lucide-react'
 import { useAlumno, useAlumnos } from '../lib/consultas'
 import { clonarDias, crearRutina, diasDesdeTexto } from '../lib/datos'
 import { parsearRutina } from '../lib/parser'
 import { avisar, avisarError } from '../lib/aviso'
 import type { Dia } from '../lib/tipos'
+import { pantallasDebajoCon } from '../lib/navegacion'
 import { fechaCorta, hoy, nombreMes } from '../lib/util'
-import { BarraInferior, Boton, Campo, Cargando, Encabezado, NoEncontrado, Pagina, claseInput, cx, useVolver } from '../componentes/ui'
+import { BarraInferior, Boton, Campo, Cargando, Encabezado, NoEncontrado, Pagina, claseInput, cx, useReemplazarPila } from '../componentes/ui'
 
 type Modo = 'pegar' | 'copiar' | 'vacia'
 
@@ -20,8 +21,7 @@ Prensa 4 x 12. Descanso 2 min.`
 
 export default function NuevaRutina() {
   const { alumnoId } = useParams()
-  const navigate = useNavigate()
-  const volver = useVolver()
+  const reemplazarPila = useReemplazarPila()
   const alumno = useAlumno(alumnoId)
   const alumnos = useAlumnos()
   const [modo, setModo] = useState<Modo>('pegar')
@@ -64,9 +64,11 @@ export default function NuevaRutina() {
     try {
       const id = await crearRutina(alumno.id, nombreFinal, dias)
       avisar('Rutina creada')
-      // A mano: directo al editor en lugar de esta pantalla. Si no, se vuelve al alumno.
-      if (modo === 'vacia') navigate(`/alumno/${alumno.id}/rutina/${id}`, { replace: true })
-      else volver(`/alumno/${alumno.id}`)
+      // Las pantallas de la rutina vieja que quedaron abajo (el día, el editor) salen de la
+      // pila: "atrás" no tiene que volver a ellas. Queda la ficha, con la nueva arriba y la
+      // vieja en el historial; a mano, además, el editor para cargar los ejercicios.
+      const ficha = `/alumno/${alumno.id}`
+      reemplazarPila(pantallasDebajoCon(ficha), modo === 'vacia' ? [ficha, `${ficha}/rutina/${id}`] : [ficha])
     } catch (e) {
       avisarError(e)
       setCreando(false)
@@ -200,7 +202,8 @@ export default function NuevaRutina() {
 
         {alumno.rutinas.some((r) => r.activa) && (
           <p className="mt-4 text-xs text-texto-3">
-            La rutina actual pasa a "Rutinas anteriores". Lo anotado se conserva y el progreso sigue sumando si el ejercicio se llama igual.
+            La rutina actual pasa al historial de rutinas, en la ficha del alumno. Lo anotado se conserva y el progreso sigue sumando si el ejercicio se llama
+            igual.
           </p>
         )}
       </Pagina>

@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ChevronRight, ClipboardList, Pencil, Plus, TrendingUp } from 'lucide-react'
-import { diaQueLeToca, ultimoRegistro, useAlumno, useRegistrosAlumno } from '../lib/consultas'
+import { diaQueLeToca, resumenRutina, ultimoRegistro, useAlumno, useRegistrosAlumno } from '../lib/consultas'
 import { useHoy } from '../lib/hooks'
 import { useSala } from '../lib/sala'
 import { borrarAlumno, modificarAlumno } from '../lib/datos'
 import { avisar, avisarError } from '../lib/aviso'
-import type { Alumno } from '../lib/tipos'
+import type { Alumno, Registro, Rutina } from '../lib/tipos'
 import { fechaCorta, haceCuanto } from '../lib/util'
 import { Boton, BotonIcono, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useVolver } from '../componentes/ui'
 
@@ -114,7 +114,7 @@ export default function AlumnoPage() {
         ) : (
           <Vacio
             titulo={anteriores.length ? 'No tiene una rutina activa' : 'Todavía no tiene rutina'}
-            texto={anteriores.length ? 'Creá una nueva o volvé a usar una anterior.' : 'Pegá la rutina como la escribís en WhatsApp o cargala a mano.'}
+            texto={anteriores.length ? 'Creá una nueva o volvé a usar una del historial.' : 'Pegá la rutina como la escribís en WhatsApp o cargala a mano.'}
           >
             <Link
               to={`/alumno/${alumno.id}/nueva-rutina`}
@@ -147,7 +147,7 @@ export default function AlumnoPage() {
 
         {anteriores.length > 0 && (
           <section className="mt-8">
-            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Rutinas anteriores</h2>
+            <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Historial de rutinas</h2>
             <ul className="divide-y divide-borde overflow-hidden rounded-2xl border border-borde bg-sup">
               {anteriores.map((r) => (
                 <li key={r.id}>
@@ -155,9 +155,7 @@ export default function AlumnoPage() {
                     <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{r.nombre}</p>
-                      <p className="text-xs text-texto-3">
-                        Creada el {fechaCorta(r.creada)} · {r.dias.length} {r.dias.length === 1 ? 'día' : 'días'}
-                      </p>
+                      <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
                     </div>
                     <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
                   </Link>
@@ -171,6 +169,13 @@ export default function AlumnoPage() {
       <EditarAlumno alumno={alumno} abierto={editando} onCerrar={() => setEditando(false)} />
     </>
   )
+}
+
+function textoHistorial(rutina: Rutina, registros: Registro[]): string {
+  const { entrenamientos, desde, hasta } = resumenRutina(rutina, registros)
+  if (!entrenamientos || !desde || !hasta) return `Creada el ${fechaCorta(rutina.creada)} · sin nada anotado`
+  const cuando = desde === hasta ? `El ${fechaCorta(desde)}` : `Del ${fechaCorta(desde)} al ${fechaCorta(hasta)}`
+  return `${cuando} · ${entrenamientos} ${entrenamientos === 1 ? 'entrenamiento' : 'entrenamientos'}`
 }
 
 function EditarAlumno({ alumno, abierto, onCerrar }: { alumno: Alumno; abierto: boolean; onCerrar: () => void }) {

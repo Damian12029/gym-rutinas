@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronRight, Plus, Search, Settings, ShieldAlert, Smartphone, X } from 'lucide-react'
 import { crearAlumno } from '../lib/datos'
@@ -13,6 +13,8 @@ import { recargarSiSeguro } from '../lib/actualizacion'
 import { esIOS, estaInstalada, instalar, usePuedeInstalar } from '../lib/instalar'
 import { claveEjercicio, diasEntre, haceCuanto, hoy } from '../lib/util'
 import { BarraInferior, Boton, Cargando, Encabezado, Hoja, Pagina, Vacio, claseInput } from '../componentes/ui'
+import { IndicadorSinc } from '../componentes/EnLinea'
+import { API, olvidarAvisoDesconectado, useConectado } from '../lib/sincronizacion'
 
 const DIAS_ENTRE_COPIAS = 7
 
@@ -23,6 +25,7 @@ export default function Inicio() {
   const hoyISO = useHoy()
   const [busqueda, setBusqueda] = useState('')
   const [nuevoAbierto, setNuevoAbierto] = useState(false)
+  const conectado = useConectado()
 
   // Si hay una versión nueva esperando, este es el momento seguro para cargarla.
   useEffect(() => {
@@ -35,6 +38,8 @@ export default function Inicio() {
     return alumnos.filter((a) => claveEjercicio(a.nombre).includes(q))
   }, [alumnos, busqueda])
 
+  // El alumno no tiene lista: su inicio es su propia ficha.
+  if (conectado?.yo?.rol === 'alumno' && conectado.yo.alumnoId) return <Navigate to={`/alumno/${conectado.yo.alumnoId}`} replace />
   if (!alumnos || !filtrados) return <Cargando />
 
   return (
@@ -42,6 +47,8 @@ export default function Inicio() {
       <Encabezado
         titulo="Alumnos"
         acciones={
+          <>
+          <IndicadorSinc />
           <Link
             to="/ajustes"
             aria-label="Ajustes y copia de seguridad"
@@ -49,11 +56,31 @@ export default function Inicio() {
           >
             <Settings className="h-5 w-5" />
           </Link>
+          </>
         }
       />
       <Pagina conBarraInferior>
         <SugerenciaInstalar hayAlumnos={alumnos.length > 0} />
-        <AvisoCopia />
+        {conectado?.desconectado && !conectado.yo && (
+          <div className="mb-4 rounded-2xl border border-peligro/30 bg-peligro-suave px-4 py-3 text-sm">
+            <p className="font-semibold text-peligro">Este dispositivo se desconectó</p>
+            <p className="mt-1 text-texto-2">
+              {conectado.desconectado.rol === 'alumno'
+                ? 'Se borró tu rutina de acá. Para volver a verla, abrí el link que te mandó tu profe.'
+                : 'Se borró lo que tenía guardado acá. Para volver a entrar, pedí un código desde un dispositivo conectado.'}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <Link to="/vincular" className="h-10 rounded-lg px-2 font-semibold leading-10 text-acento active:bg-acento-suave">
+                Tengo un código
+              </Link>
+              <button type="button" onClick={() => void olvidarAvisoDesconectado()} className="h-10 rounded-lg px-2 font-semibold text-texto-2 active:bg-sup-2">
+                Entendido
+              </button>
+            </div>
+          </div>
+        )}
+        {/* Conectado, la copia está en línea: no hace falta insistir con la de archivo. */}
+        {!conectado?.yo && <AvisoCopia />}
 
         {alumnos.length === 0 ? (
           <>
@@ -62,7 +89,12 @@ export default function Inicio() {
                 <Plus className="h-5 w-5" /> Agregar alumno
               </Boton>
             </Vacio>
-            <Link to="/ajustes" className="mt-3 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
+            {API && !conectado?.yo && (
+              <Link to="/vincular" className="mt-3 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
+                ¿Te pasaron un link o un código? Conectate
+              </Link>
+            )}
+            <Link to="/ajustes" className="mt-1 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
               ¿Ya tenías alumnos cargados? Restaurá la copia de seguridad
             </Link>
           </>

@@ -1,0 +1,9 @@
+// Publicación de la app en Cloudflare Pages (https://rutinasgym.pages.dev). El servidor de
+// sincronización es otro Worker (servidor/) y se llega a él por /api (functions/api).
+{
+  "$schema": "./servidor/node_modules/wrangler/config-schema.json",
+  "name": "rutinasgym",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-04-01",
+  "services": [{ "binding": "API", "service": "gym-rutinas" }]
+}

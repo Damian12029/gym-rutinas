@@ -33,6 +33,8 @@ export interface Alumno {
   rutinas: Rutina[]
   creado: number
   actualizado: number
+  /** Versión del servidor de la que viene esta copia (solo si el dispositivo está conectado). */
+  v?: number
 }
 
 /** Lo anotado de un ejercicio en una fecha. Uno por (ejercicioId, fecha). */
@@ -49,6 +51,14 @@ export interface Registro {
   pesos: (number | null)[]
   nota: string
   actualizado: number
+  /**
+   * Cuándo se tocó cada serie (ms; 0 = nunca). Si el profe y el alumno anotan el mismo día en
+   * dos teléfonos sin señal, al juntar gana lo último serie por serie. Puede ser más largo que
+   * `pesos`: una serie borrada al final también recuerda cuándo se borró.
+   */
+  cuandoPesos?: number[]
+  /** Cuándo se tocó la nota (ms; 0 = nunca). */
+  cuandoNota?: number
 }
 
 // Salida del lector de texto pegado (sin ids).

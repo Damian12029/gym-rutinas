@@ -17,11 +17,29 @@ export interface EnSala {
   actualizado: number
 }
 
+/** Un cambio hecho en este dispositivo que falta subir al servidor. */
+export interface Pendiente {
+  /** 'a:<alumnoId>' o 'r:<ejercicioId>|<fecha>'. */
+  clave: string
+  /** Cambia con cada modificación: si cambió mientras se subía, se vuelve a subir. */
+  marca: string
+  alumnoId: string
+  ejercicioId?: string
+  fecha?: string
+  /** Si se borró: cuándo. */
+  baja?: number
+  /** Del alumno borrado: la versión del servidor que tenía. */
+  v?: number
+  /** Del registro borrado: vacío, con la fecha de cada serie borrada. */
+  registro?: Registro
+}
+
 class BaseRutinas extends Dexie {
   alumnos!: EntityTable<Alumno, 'id'>
   registros!: EntityTable<Registro, 'id'>
   meta!: EntityTable<Meta, 'clave'>
   sala!: EntityTable<EnSala, 'alumnoId'>
+  pendientes!: EntityTable<Pendiente, 'clave'>
 
   constructor() {
     super('gym-rutinas')
@@ -33,6 +51,7 @@ class BaseRutinas extends Dexie {
       meta: 'clave',
     })
     this.version(2).stores({ sala: 'alumnoId' })
+    this.version(3).stores({ pendientes: 'clave' })
   }
 }
 

@@ -9,6 +9,8 @@ import { esIOS, estaInstalada, instalar, usePuedeInstalar } from '../lib/instala
 import { buscarActualizacion } from '../lib/actualizacion'
 import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
 import { Boton, Confirmar, Encabezado, Pagina } from '../componentes/ui'
+import { EnLineaAjustes } from '../componentes/EnLinea'
+import { API, useConectado } from '../lib/sincronizacion'
 
 function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
@@ -26,6 +28,8 @@ export default function Ajustes() {
     return { alumnos, registros, ultimaCopia, persistente }
   })
   const puedeInstalar = usePuedeInstalar()
+  const conectado = useConectado()
+  const yo = conectado?.yo
   const archivo = useRef<HTMLInputElement>(null)
   const [aRestaurar, setARestaurar] = useState<Copia | null>(null)
   const [trabajando, setTrabajando] = useState(false)
@@ -94,10 +98,17 @@ export default function Ajustes() {
     <>
       <Encabezado titulo="Ajustes" volverA="/" />
       <Pagina>
+        {API && (
+          <Seccion titulo="En línea">
+            <EnLineaAjustes />
+          </Seccion>
+        )}
+
         <Seccion titulo="Copia de seguridad">
           <p className="text-sm text-texto-2">
-            Todo se guarda solo en este teléfono. Si se pierde o se borra el navegador, se pierde todo. Hacé una copia cada tanto y mandala a tu WhatsApp, Drive
-            o mail.
+            {yo
+              ? 'Lo cargado ya se guarda en línea. Igual podés guardar una copia en tu WhatsApp, Drive o mail.'
+              : 'Todo se guarda solo en este teléfono. Si se pierde o se borra el navegador, se pierde todo. Hacé una copia cada tanto y mandala a tu WhatsApp, Drive o mail.'}
           </p>
           <p className="mt-3 text-sm">
             Última copia:{' '}
@@ -115,6 +126,7 @@ export default function Ajustes() {
           </div>
         </Seccion>
 
+        {yo?.rol !== 'alumno' && (
         <Seccion titulo="Restaurar">
           <p className="text-sm text-texto-2">
             Para pasar los datos a otro teléfono o recuperarlos: elegí el archivo de la copia. Se suma a lo que ya hay; si algo está en los dos lados, queda lo
@@ -131,6 +143,7 @@ export default function Ajustes() {
             <Upload className="h-5 w-5" /> Elegir archivo de copia
           </Boton>
         </Seccion>
+        )}
 
         <Seccion titulo="Instalar en el teléfono">
           {instalada ? (

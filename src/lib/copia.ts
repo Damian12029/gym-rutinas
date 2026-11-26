@@ -1,6 +1,8 @@
 import { db, escribirMeta } from './db'
-import type { Alumno, Dia, Ejercicio, Registro, Rutina } from './tipos'
-import { esFechaISO, hoy } from './util'
+import type { Alumno, Registro } from './tipos'
+import { hoy } from './util'
+import { esObj, esTexto, leerAlumno, leerRegistro } from './validar'
+import { anotarAlumno, anotarRegistro } from './sincronizacion'
 
 export interface Copia {
   app: 'gym-rutinas'
@@ -40,85 +42,6 @@ export async function marcarCopiaHecha(): Promise<void> {
 
 // ---------- Validación del archivo ----------
 
-type Obj = Record<string, unknown>
-
-const esObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
-const esTexto = (x: unknown): x is string => typeof x === 'string'
-const esNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
-
-function leerEjercicio(x: unknown): Ejercicio | null {
-  if (!esObj(x) || !esTexto(x.id) || !esTexto(x.nombre) || !esNum(x.series)) return null
-  return {
-    id: x.id,
-    nombre: x.nombre,
-    series: x.series,
-    reps: esTexto(x.reps) ? x.reps : '',
-    descanso: esTexto(x.descanso) ? x.descanso : '',
-    indicaciones: esTexto(x.indicaciones) ? x.indicaciones : '',
-  }
-}
-
-function leerDia(x: unknown): Dia | null {
-  if (!esObj(x) || !esTexto(x.id) || !esTexto(x.nombre) || !Array.isArray(x.ejercicios)) return null
-  const ejercicios = x.ejercicios.map(leerEjercicio)
-  if (ejercicios.some((e) => e === null)) return null
-  return { id: x.id, nombre: x.nombre, ejercicios: ejercicios as Ejercicio[] }
-}
-
-function leerRutina(x: unknown): Rutina | null {
-  if (!esObj(x) || !esTexto(x.id) || !esTexto(x.nombre) || !Array.isArray(x.dias)) return null
-  const dias = x.dias.map(leerDia)
-  if (dias.some((d) => d === null)) return null
-  return {
-    id: x.id,
-    nombre: x.nombre,
-    creada: esFechaISO(x.creada as string) ? (x.creada as string) : hoy(),
-    activa: x.activa === true,
-    dias: dias as Dia[],
-  }
-}
-
-function leerAlumno(x: unknown): Alumno | null {
-  if (!esObj(x) || !esTexto(x.id) || !esTexto(x.nombre) || !Array.isArray(x.rutinas)) return null
-  const rutinas = x.rutinas.map(leerRutina)
-  if (rutinas.some((r) => r === null)) return null
-  return {
-    id: x.id,
-    nombre: x.nombre,
-    notas: esTexto(x.notas) ? x.notas : '',
-    rutinas: rutinas as Rutina[],
-    creado: esNum(x.creado) ? x.creado : 0,
-    actualizado: esNum(x.actualizado) ? x.actualizado : 0,
-  }
-}
-
-function leerRegistro(x: unknown): Registro | null {
-  if (
-    !esObj(x) ||
-    !esTexto(x.id) ||
-    !esTexto(x.alumnoId) ||
-    !esTexto(x.ejercicioId) ||
-    !esTexto(x.clave) ||
-    !esTexto(x.fecha) ||
-    !esFechaISO(x.fecha) ||
-    !Array.isArray(x.pesos) ||
-    !x.pesos.every((p) => p === null || esNum(p))
-  ) {
-    return null
-  }
-  return {
-    id: x.id,
-    alumnoId: x.alumnoId,
-    ejercicioId: x.ejercicioId,
-    clave: x.clave,
-    nombre: esTexto(x.nombre) ? x.nombre : x.clave,
-    fecha: x.fecha,
-    pesos: x.pesos as (number | null)[],
-    nota: esTexto(x.nota) ? x.nota : '',
-    actualizado: esNum(x.actualizado) ? x.actualizado : 0,
-  }
-}
-
 const NO_ES_COPIA = 'Ese archivo no es una copia de Rutinas.'
 
 export function leerCopia(texto: string): Copia {
@@ -152,7 +75,7 @@ export function leerCopia(texto: string): Copia {
  */
 export async function restaurarCopia(copia: Copia): Promise<ResultadoRestauracion> {
   const res: ResultadoRestauracion = { alumnosNuevos: 0, alumnosActualizados: 0, registrosNuevos: 0, registrosActualizados: 0 }
-  await db.transaction('rw', db.alumnos, db.registros, async () => {
+  await db.transaction('rw', db.alumnos, db.registros, db.pendientes, async () => {
     const alumnosActuales = new Map((await db.alumnos.toArray()).map((a) => [a.id, a.actualizado]))
     const alumnos = copia.alumnos.filter((a) => {
       const actual = alumnosActuales.get(a.id)
@@ -162,6 +85,7 @@ export async function restaurarCopia(copia: Copia): Promise<ResultadoRestauracio
       return true
     })
     await db.alumnos.bulkPut(alumnos)
+    for (const a of alumnos) await anotarAlumno(a.id)
 
     // Un registro por ejercicio y fecha: si la copia trae otro para el mismo día
     // (anotado en otro teléfono), gana el más reciente y el otro se borra.
@@ -188,6 +112,7 @@ export async function restaurarCopia(copia: Copia): Promise<ResultadoRestauracio
     }
     await db.registros.bulkDelete(aBorrar)
     await db.registros.bulkPut(aGuardar)
+    for (const r of aGuardar) await anotarRegistro(r)
   })
   return res
 }

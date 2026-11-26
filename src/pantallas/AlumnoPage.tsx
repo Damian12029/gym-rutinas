@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ChevronRight, ClipboardList, Pencil, Plus, TrendingUp } from 'lucide-react'
+import { ChevronRight, ClipboardList, Pencil, Plus, Settings, Share2, TrendingUp } from 'lucide-react'
 import { diaQueLeToca, resumenRutina, ultimoRegistro, useAlumno, useRegistrosAlumno } from '../lib/consultas'
 import { useHoy } from '../lib/hooks'
 import { useSala } from '../lib/sala'
@@ -9,6 +9,9 @@ import { avisar, avisarError } from '../lib/aviso'
 import type { Alumno, Registro, Rutina } from '../lib/tipos'
 import { fechaCorta, haceCuanto } from '../lib/util'
 import { Boton, BotonIcono, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useVolver } from '../componentes/ui'
+import { HojaCodigo, IndicadorSinc } from '../componentes/EnLinea'
+import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion } from '../lib/sincronizacion'
+import type { RespuestaInvitacion } from '../lib/protocolo'
 
 export default function AlumnoPage() {
   const { alumnoId } = useParams()
@@ -17,6 +20,11 @@ export default function AlumnoPage() {
   const [editando, setEditando] = useState(false)
   const hoyISO = useHoy()
   const sala = useSala()
+  const conectado = useConectado()
+  const { problema } = useEstadoSincronizacion()
+  const esAlumno = conectado?.yo?.rol === 'alumno'
+  const [hojaLink, setHojaLink] = useState(false)
+  const [invitacion, setInvitacion] = useState<RespuestaInvitacion | null>(null)
 
   // Última fecha anotada de cada ejercicio, para mostrar cuándo se hizo cada día.
   const ultimaPorEjercicio = useMemo(() => {
@@ -29,7 +37,24 @@ export default function AlumnoPage() {
   }, [registros])
 
   if (alumno === undefined) return <Cargando />
-  if (alumno === null) return <NoEncontrado texto="Ese alumno no existe o se borró." />
+  if (alumno === null) {
+    // Recién conectado, la rutina del alumno todavía está bajando.
+    if (esAlumno && problema !== 'desconectado') return <Cargando />
+    if (conectado?.desconectado) return <NoEncontrado texto="Este dispositivo se desconectó y se borró lo que tenía guardado." />
+    return <NoEncontrado texto={esAlumno ? 'Este dispositivo se desconectó. Pedile a tu profe el link de nuevo.' : 'Ese alumno no existe o se borró.'} />
+  }
+
+  async function abrirLink(nuevo = false) {
+    if (!alumno) return
+    setInvitacion(null)
+    setHojaLink(true)
+    try {
+      setInvitacion(await pedirCodigo({ alumnoId: alumno.id, nuevo }))
+    } catch (e) {
+      setHojaLink(false)
+      avisar(mensajeDeError(e), 'error')
+    }
+  }
 
   const activa = alumno.rutinas.find((r) => r.activa)
   const enSala = sala?.find((e) => e.alumnoId === alumno.id)
@@ -40,11 +65,23 @@ export default function AlumnoPage() {
     <>
       <Encabezado
         titulo={alumno.nombre}
-        volverA="/"
+        volverA={esAlumno ? undefined : '/'}
         acciones={
-          <BotonIcono etiqueta="Editar alumno" onClick={() => setEditando(true)}>
-            <Pencil className="h-5 w-5" />
-          </BotonIcono>
+          esAlumno ? (
+            <>
+              <IndicadorSinc />
+              <Link to="/ajustes" aria-label="Ajustes" className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2">
+                <Settings className="h-5 w-5" />
+              </Link>
+            </>
+          ) : (
+            <>
+              <IndicadorSinc />
+              <BotonIcono etiqueta="Editar alumno" onClick={() => setEditando(true)}>
+                <Pencil className="h-5 w-5" />
+              </BotonIcono>
+            </>
+          )
         }
       />
       <Pagina>
@@ -57,16 +94,18 @@ export default function AlumnoPage() {
                 <h2 className="truncate text-base font-semibold">{activa.nombre}</h2>
                 <p className="text-xs text-texto-3">Desde el {fechaCorta(activa.creada)}</p>
               </div>
-              <Link
-                to={`/alumno/${alumno.id}/rutina/${activa.id}`}
-                className="flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-acento active:bg-acento-suave"
-              >
-                <Pencil className="h-4 w-4" /> Editar
-              </Link>
+              {!esAlumno && (
+                <Link
+                  to={`/alumno/${alumno.id}/rutina/${activa.id}`}
+                  className="flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-acento active:bg-acento-suave"
+                >
+                  <Pencil className="h-4 w-4" /> Editar
+                </Link>
+              )}
             </div>
 
             {activa.dias.length === 0 ? (
-              <Vacio titulo="La rutina no tiene días" texto="Agregale días y ejercicios desde Editar." />
+              <Vacio titulo="La rutina no tiene días" texto={esAlumno ? 'Tu profe todavía no la terminó de cargar.' : 'Agregale días y ejercicios desde Editar.'} />
             ) : (
               <ul className="space-y-2">
                 {activa.dias.map((d) => {
@@ -111,6 +150,8 @@ export default function AlumnoPage() {
               </ul>
             )}
           </section>
+        ) : esAlumno ? (
+          <Vacio titulo="Todavía no tenés rutina" texto="Cuando tu profe te la cargue, aparece acá sola." />
         ) : (
           <Vacio
             titulo={anteriores.length ? 'No tiene una rutina activa' : 'Todavía no tiene rutina'}
@@ -127,14 +168,14 @@ export default function AlumnoPage() {
 
         {/* Sin rutina activa, "Crear rutina" ya está arriba. Progreso sigue a mano si quedó algo anotado. */}
         {(activa || anteriores.length > 0 || (registros?.length ?? 0) > 0) && (
-          <div className={cx('mt-4 grid gap-2', activa && 'grid-cols-2')}>
+          <div className={cx('mt-4 grid gap-2', activa && !esAlumno && 'grid-cols-2')}>
             <Link
               to={`/alumno/${alumno.id}/progreso`}
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sup-2 font-semibold active:brightness-95"
             >
               <TrendingUp className="h-5 w-5 text-acento" /> Progreso
             </Link>
-            {activa && (
+            {activa && !esAlumno && (
               <Link
                 to={`/alumno/${alumno.id}/nueva-rutina`}
                 className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sup-2 font-semibold active:brightness-95"
@@ -145,20 +186,36 @@ export default function AlumnoPage() {
           </div>
         )}
 
+        {conectado?.yo?.rol === 'profe' && (
+          <Boton variante="secundario" className="mt-2 w-full" onClick={() => void abrirLink()}>
+            <Share2 className="h-5 w-5 text-acento" /> Mandarle la app a {alumno.nombre}
+          </Boton>
+        )}
+
         {anteriores.length > 0 && (
           <section className="mt-8">
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Historial de rutinas</h2>
             <ul className="divide-y divide-borde overflow-hidden rounded-2xl border border-borde bg-sup">
               {anteriores.map((r) => (
                 <li key={r.id}>
-                  <Link to={`/alumno/${alumno.id}/rutina/${r.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
-                    <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{r.nombre}</p>
-                      <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
+                  {esAlumno ? (
+                    <div className="flex items-center gap-3 px-4 py-3">
+                      <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{r.nombre}</p>
+                        <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
+                      </div>
                     </div>
-                    <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
-                  </Link>
+                  ) : (
+                    <Link to={`/alumno/${alumno.id}/rutina/${r.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
+                      <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{r.nombre}</p>
+                        <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
+                      </div>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -166,7 +223,16 @@ export default function AlumnoPage() {
         )}
       </Pagina>
 
-      <EditarAlumno alumno={alumno} abierto={editando} onCerrar={() => setEditando(false)} />
+      {!esAlumno && <EditarAlumno alumno={alumno} abierto={editando} onCerrar={() => setEditando(false)} />}
+      <HojaCodigo
+        abierta={hojaLink}
+        onCerrar={() => setHojaLink(false)}
+        titulo={`Link de ${alumno.nombre}`}
+        explicacion={`Con este link ${alumno.nombre} instala la app y ve solo su rutina. Lo que anote te llega a vos, y lo que cambies le llega solo. Sirve para todos sus dispositivos.`}
+        invitacion={invitacion}
+        textoAlCompartir={`${alumno.nombre}, tu rutina del gimnasio en la app:`}
+        onCambiar={() => void abrirLink(true)}
+      />
     </>
   )
 }

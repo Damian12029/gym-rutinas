@@ -2,6 +2,8 @@ import { db } from './db'
 import type { Alumno, Dia, DiaParseado, Ejercicio, Registro, Rutina } from './tipos'
 import { claveEjercicio, hoy, uid } from './util'
 import { entrarEnSala } from './sala'
+import { sellarCambios } from './protocolo'
+import { anotarAlumno, anotarBajaAlumno, anotarBajaRegistro, anotarRegistro } from './sincronizacion'
 
 // Pide al navegador que no borre los datos si el teléfono se queda sin espacio.
 let persistenciaPedida = false
@@ -22,26 +24,32 @@ export async function pedirPersistencia(forzar = false): Promise<boolean> {
 export async function crearAlumno(nombre: string): Promise<string> {
   const ahora = Date.now()
   const alumno: Alumno = { id: uid(), nombre: nombre.trim(), notas: '', rutinas: [], creado: ahora, actualizado: ahora }
-  await db.alumnos.add(alumno)
+  await db.transaction('rw', db.alumnos, db.pendientes, async () => {
+    await db.alumnos.add(alumno)
+    await anotarAlumno(alumno.id)
+  })
   void pedirPersistencia()
   return alumno.id
 }
 
 export async function modificarAlumno(id: string, cambio: (a: Alumno) => void): Promise<void> {
-  await db.transaction('rw', db.alumnos, async () => {
+  await db.transaction('rw', db.alumnos, db.pendientes, async () => {
     const alumno = await db.alumnos.get(id)
     if (!alumno) throw new Error('El alumno ya no existe')
     cambio(alumno)
     alumno.actualizado = Date.now()
     await db.alumnos.put(alumno)
+    await anotarAlumno(id)
   })
 }
 
 export async function borrarAlumno(id: string): Promise<void> {
-  await db.transaction('rw', db.alumnos, db.registros, db.sala, async () => {
+  await db.transaction('rw', [db.alumnos, db.registros, db.sala, db.pendientes], async () => {
+    const alumno = await db.alumnos.get(id)
     await db.registros.where('alumnoId').equals(id).delete()
     await db.sala.delete(id)
     await db.alumnos.delete(id)
+    if (alumno) await anotarBajaAlumno(alumno, Date.now())
   })
 }
 
@@ -171,7 +179,7 @@ export async function guardarEjercicio(
     indicaciones: ejercicio.indicaciones.trim(),
     series: Math.min(10, Math.max(1, Math.round(ejercicio.series) || 1)),
   }
-  await db.transaction('rw', db.alumnos, db.registros, async () => {
+  await db.transaction('rw', db.alumnos, db.registros, db.pendientes, async () => {
     await modificarDia(alumnoId, rutinaId, diaId, (d) => {
       const i = d.ejercicios.findIndex((e) => e.id === ejercicio.id)
       if (i >= 0) d.ejercicios[i] = limpio
@@ -180,6 +188,7 @@ export async function guardarEjercicio(
     if (esOtro) return
     const clave = claveEjercicio(limpio.nombre)
     const ahora = Date.now()
+    const cambiados: Registro[] = []
     // `actualizado` nuevo solo en lo que cambia: restaurar una copia decide por esa fecha.
     await db.registros
       .where('ejercicioId')
@@ -189,7 +198,9 @@ export async function guardarEjercicio(
         r.clave = clave
         r.nombre = limpio.nombre
         r.actualizado = ahora
+        cambiados.push(r)
       })
+    for (const r of cambiados) await anotarRegistro(r)
   })
 }
 
@@ -226,12 +237,10 @@ export async function guardarRegistro(p: {
   while (pesos.length > p.ejercicio.series && pesos[pesos.length - 1] == null) pesos.pop()
   const vacio = pesos.every((x) => x == null) && !p.nota.trim()
 
-  await db.transaction('rw', db.registros, async () => {
+  await db.transaction('rw', db.registros, db.pendientes, async () => {
     const existente = await db.registros.where('[ejercicioId+fecha]').equals([p.ejercicio.id, p.fecha]).first()
-    if (vacio) {
-      if (existente) await db.registros.delete(existente.id)
-      return
-    }
+    if (vacio && !existente) return
+    const ahora = Date.now()
     const registro: Registro = {
       id: existente?.id ?? uid(),
       alumnoId: p.alumnoId,
@@ -239,11 +248,19 @@ export async function guardarRegistro(p: {
       clave: claveEjercicio(p.ejercicio.nombre),
       nombre: p.ejercicio.nombre,
       fecha: p.fecha,
-      pesos,
-      nota: p.nota,
-      actualizado: Date.now(),
+      pesos: vacio ? [] : pesos,
+      nota: vacio ? '' : p.nota,
+      actualizado: ahora,
+      // Cuándo se tocó cada serie: si el profe y el alumno anotan lo mismo sin señal, al juntar gana lo último.
+      ...sellarCambios(existente, vacio ? [] : pesos, vacio ? '' : p.nota, ahora),
+    }
+    if (vacio && existente) {
+      await db.registros.delete(existente.id)
+      await anotarBajaRegistro(registro)
+      return
     }
     await db.registros.put(registro)
+    await anotarRegistro(registro)
   })
   void pedirPersistencia()
   if (p.sala && !vacio) await entrarEnSala(p.alumnoId, p.sala.rutinaId, p.sala.diaId)

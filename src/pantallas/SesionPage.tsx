@@ -18,6 +18,8 @@ import { useHoy } from '../lib/hooks'
 import { rutaAnterior } from '../lib/navegacion'
 import { entrarEnSala, rutaSesion, salirDeSala, useSala } from '../lib/sala'
 import { BarraSala } from '../componentes/Sala'
+import { IndicadorSinc } from '../componentes/EnLinea'
+import { useEsAlumno } from '../lib/sincronizacion'
 import { claveEjercicio, diaSemana, esFechaISO, fechaCorta, formatoKg, leerPeso, pesoATexto, pesoMaximo } from '../lib/util'
 import { Boton, BotonIcono, Cargando, Encabezado, NoEncontrado, Pagina, Vacio, claseInput, cx, useIrA, useVolver } from '../componentes/ui'
 
@@ -32,6 +34,7 @@ export default function SesionPage() {
   const volver = useVolver()
   const irA = useIrA()
   const navigate = useNavigate()
+  const esAlumno = useEsAlumno()
 
   const hoyISO = useHoy()
   const fechaParam = params.get('fecha')
@@ -112,16 +115,19 @@ export default function SesionPage() {
         titulo={alumno.nombre}
         subtitulo={rutina.activa ? dia.nombre : `${dia.nombre} · ${rutina.nombre} (anterior)`}
         onVolver={atras}
-        debajo={<BarraSala actual={{ alumno, rutina, dia, completos, esHoy }} />}
+        debajo={esAlumno ? undefined : <BarraSala actual={{ alumno, rutina, dia, completos, esHoy }} />}
         acciones={
           <>
-            <Link
-              to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
-              aria-label="Editar rutina"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2"
-            >
-              <Pencil className="h-5 w-5" />
-            </Link>
+            <IndicadorSinc />
+            {!esAlumno && (
+              <Link
+                to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
+                aria-label="Editar rutina"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2"
+              >
+                <Pencil className="h-5 w-5" />
+              </Link>
+            )}
             <Link
               to={`/alumno/${alumno.id}`}
               aria-label="Ficha del alumno: progreso, rutinas y datos"
@@ -193,13 +199,15 @@ export default function SesionPage() {
         </div>
 
         {dia.ejercicios.length === 0 ? (
-          <Vacio titulo="Este día no tiene ejercicios">
+          <Vacio titulo="Este día no tiene ejercicios" texto={esAlumno ? 'Tu profe todavía no los cargó.' : undefined}>
+            {!esAlumno && (
             <Link
               to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
               className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
             >
               <Pencil className="h-5 w-5" /> Cargar ejercicios
             </Link>
+            )}
           </Vacio>
         ) : (
           <ol className="space-y-3">
@@ -226,6 +234,11 @@ export default function SesionPage() {
       </Pagina>
     </>
   )
+}
+
+function mismosPesos(a: (number | null)[], b: (number | null)[]): boolean {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? null) !== (b[i] ?? null)) return false
+  return true
 }
 
 function textosIniciales(registro: Registro | undefined, series: number): string[] {
@@ -261,12 +274,35 @@ function TarjetaEjercicio({
   registro: Registro | undefined
   historial: HistorialEjercicio | undefined
 }) {
-  // Lo que se tipea manda mientras la tarjeta está en pantalla; la base solo se lee al montar.
+  // Lo que se tipea manda mientras la tarjeta está en pantalla.
   const [textos, setTextos] = useState(() => textosIniciales(registro, ejercicio.series))
   const [nota, setNota] = useState(registro?.nota ?? '')
   const [notaAbierta, setNotaAbierta] = useState(!!registro?.nota)
   const [errorGuardado, setErrorGuardado] = useState(false)
   const ultimoGuardado = useRef<Promise<void>>(Promise.resolve())
+  // Lo último que se sabe de la base y el campo que se está escribiendo.
+  const [conocido, setConocido] = useState(() => ({ pesos: registro?.pesos ?? [], nota: registro?.nota ?? '' }))
+  const [enFoco, setEnFoco] = useState<number | 'nota' | null>(null)
+
+  // Lo que llega de otro dispositivo (lo anotó el alumno o el profe, o se juntó al sincronizar) entra
+  // serie por serie; la serie que se está escribiendo no se toca. Lo que guarda esta misma tarjeta
+  // vuelve igual y no cambia nada.
+  const enBase = { pesos: registro?.pesos ?? [], nota: registro?.nota ?? '' }
+  if (!mismosPesos(enBase.pesos, conocido.pesos) || enBase.nota !== conocido.nota) {
+    const antes = conocido
+    setConocido(enBase)
+    setTextos((t) => {
+      const nuevos = [...t]
+      for (let i = 0; i < Math.max(enBase.pesos.length, antes.pesos.length); i++) {
+        if (i !== enFoco && (enBase.pesos[i] ?? null) !== (antes.pesos[i] ?? null)) nuevos[i] = pesoATexto(enBase.pesos[i])
+      }
+      return nuevos
+    })
+    if (enBase.nota !== antes.nota && enFoco !== 'nota') {
+      setNota(enBase.nota)
+      if (enBase.nota) setNotaAbierta(true)
+    }
+  }
 
   const series = Math.max(ejercicio.series, textos.length)
   const celdas = Array.from({ length: series }, (_, i) => textos[i] ?? '')
@@ -385,6 +421,8 @@ function TarjetaEjercicio({
                 data-peso
                 value={t}
                 onChange={(e) => cambiarPeso(i, e.target.value)}
+                onFocus={() => setEnFoco(i)}
+                onBlur={() => setEnFoco(null)}
                 onKeyDown={focoSiguiente}
                 inputMode="decimal"
                 enterKeyHint="next"
@@ -436,6 +474,8 @@ function TarjetaEjercicio({
             setNota(e.target.value)
             guardar(celdas, e.target.value)
           }}
+          onFocus={() => setEnFoco('nota')}
+          onBlur={() => setEnFoco(null)}
           rows={2}
           placeholder="Nota (ej.: le costó la última serie)"
           aria-label={`Nota de ${ejercicio.nombre}`}

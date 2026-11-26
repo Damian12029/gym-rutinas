@@ -1,0 +1,20 @@
+{
+  "name": "gym-rutinas-servidor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "publicar-app": "cd .. && npm run build && servidor/node_modules/.bin/wrangler pages deploy --project-name rutinasgym --branch main --commit-dirty=true"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "@types/sql.js": "^1.16.1",
+    "sql.js": "^1.17.0",
+    "typescript": "~6.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.86.0"
+  }
+}

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { HashRouter, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom'
 import { Avisos, NoEncontrado, abrirRutas } from './componentes/ui'
 import Inicio from './pantallas/Inicio'
 import AlumnoPage from './pantallas/AlumnoPage'
@@ -8,6 +8,10 @@ import RutinaEditor from './pantallas/RutinaEditor'
 import NuevaRutina from './pantallas/NuevaRutina'
 import { ProgresoAlumno, ProgresoEjercicio } from './pantallas/ProgresoPage'
 import Ajustes from './pantallas/Ajustes'
+import Vincular from './pantallas/Vincular'
+import Dispositivos from './pantallas/Dispositivos'
+import Recuperar from './pantallas/Recuperar'
+import { useEsAlumno } from './lib/sincronizacion'
 import { registrarNavegacion, tomarAlVolver } from './lib/navegacion'
 
 /**
@@ -84,6 +88,13 @@ function SesionPorAlumno() {
   return <SesionPage key={`${alumnoId}|${diaId}`} />
 }
 
+// Las rutinas las arma el profe: el alumno que llega a un editor vuelve a su ficha.
+function SoloProfe({ children }: { children: ReactNode }) {
+  const esAlumno = useEsAlumno()
+  const { alumnoId } = useParams()
+  return esAlumno ? <Navigate to={`/alumno/${alumnoId}`} replace /> : children
+}
+
 // HashRouter: la app es estática y se puede alojar en cualquier lado (GitHub Pages,
 // una carpeta de nginx) sin configurar reescrituras de rutas.
 export default function App() {
@@ -95,11 +106,15 @@ export default function App() {
         <Route path="/" element={<Inicio />} />
         <Route path="/alumno/:alumnoId" element={<AlumnoPage />} />
         <Route path="/alumno/:alumnoId/dia/:rutinaId/:diaId" element={<SesionPorAlumno />} />
-        <Route path="/alumno/:alumnoId/rutina/:rutinaId" element={<RutinaEditor />} />
-        <Route path="/alumno/:alumnoId/nueva-rutina" element={<NuevaRutina />} />
+        <Route path="/alumno/:alumnoId/rutina/:rutinaId" element={<SoloProfe><RutinaEditor /></SoloProfe>} />
+        <Route path="/alumno/:alumnoId/nueva-rutina" element={<SoloProfe><NuevaRutina /></SoloProfe>} />
         <Route path="/alumno/:alumnoId/progreso" element={<ProgresoAlumno />} />
         <Route path="/alumno/:alumnoId/progreso/:clave" element={<ProgresoEjercicio />} />
         <Route path="/ajustes" element={<Ajustes />} />
+        <Route path="/vincular" element={<Vincular />} />
+        <Route path="/vincular/:codigo" element={<Vincular />} />
+        <Route path="/dispositivos" element={<Dispositivos />} />
+        <Route path="/recuperar" element={<Recuperar />} />
         <Route path="*" element={<NoEncontrado texto="Esa pantalla no existe." />} />
       </Routes>
       <Avisos />

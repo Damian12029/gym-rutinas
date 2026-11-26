@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gym-rutinas",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-01",
+  "durable_objects": {
+    "bindings": [{ "name": "BASE", "class_name": "BaseRutinas" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BaseRutinas"] }],
+  "observability": { "enabled": true },
+  // Sin dirección propia (la de workers.dev lleva el nombre de la cuenta): se lo llama solo desde la app, por /api.
+  "workers_dev": false,
+  "preview_urls": false
+}

@@ -1,3 +1,4 @@
+import Dexie from 'dexie'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from './db'
 import type { Alumno, Dia, Registro, Rutina } from './tipos'
@@ -23,13 +24,26 @@ function masNuevo(r: UltimoRegistro, actual: UltimoRegistro | undefined): boolea
   return !actual || r.fecha > actual.fecha || (r.fecha === actual.fecha && r.actualizado > actual.actualizado)
 }
 
-/** Lo último anotado de cada alumno: cuándo vino y qué día hizo. */
+/**
+ * Lo último anotado de cada alumno: cuándo vino y qué día hizo. Va por el índice de alumno y
+ * fecha (el último día de cada uno) en lugar de recorrer todo lo anotado, que se repetía con
+ * cada cambio y frenaba el teléfono mientras bajaban los datos.
+ */
 export function useUltimosRegistros(): Map<string, UltimoRegistro> | undefined {
   return useLiveQuery(async () => {
     const mapa = new Map<string, UltimoRegistro>()
-    await db.registros.each((r) => {
-      if (masNuevo(r, mapa.get(r.alumnoId))) mapa.set(r.alumnoId, { fecha: r.fecha, ejercicioId: r.ejercicioId, actualizado: r.actualizado })
-    })
+    const ids = (await db.alumnos.toCollection().primaryKeys()) as string[]
+    await Promise.all(
+      ids.map(async (id) => {
+        const ultimo = await db.registros.where('[alumnoId+fecha]').between([id, Dexie.minKey], [id, Dexie.maxKey]).last()
+        if (!ultimo) return
+        let elegido: UltimoRegistro | undefined
+        for (const r of await db.registros.where('[alumnoId+fecha]').equals([id, ultimo.fecha]).toArray()) {
+          if (masNuevo(r, elegido)) elegido = { fecha: r.fecha, ejercicioId: r.ejercicioId, actualizado: r.actualizado }
+        }
+        if (elegido) mapa.set(id, elegido)
+      }),
+    )
     return mapa
   })
 }

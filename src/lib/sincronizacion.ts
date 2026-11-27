@@ -36,8 +36,12 @@ const META_DESCONECTADO = 'sinc.desconectado'
 const LOTE = 200
 /** Mientras la app está abierta, cada cuánto se fija si el otro cargó algo. */
 const CADA = 2 * 60_000
-/** Al volver a la app, no pregunta de nuevo si recién sincronizó. */
-const MINIMO_AL_VOLVER = 60_000
+/**
+ * Al volver a la app (o a la ventana, en la compu) pregunta si hay algo nuevo, salvo que recién
+ * lo haya hecho: así lo que anotó otro dispositivo aparece enseguida. Cada consulta sin cambios
+ * gasta alrededor de 1 KB.
+ */
+const MINIMO_AL_VOLVER = 5_000
 /** Después de anotar, espera un poco: varias series seguidas viajan juntas. */
 const ESPERA_TRAS_CAMBIO = 4_000
 /** Cabeceras y cifrado de cada pedido, aproximado, para la cuenta de datos usados. */
@@ -117,7 +121,8 @@ async function enviar<T>(ruta: string, cuerpo: object): Promise<T> {
     clearTimeout(corte)
   }
   const recibido = await respuesta.text()
-  void sumarConsumo(new Blob([texto]).size + new Blob([recibido]).size + BYTES_POR_PEDIDO)
+  consumoSinAnotar += new Blob([texto]).size + new Blob([recibido]).size + BYTES_POR_PEDIDO
+  if (!enCurso) void anotarConsumo()
   let datos: unknown
   try {
     datos = JSON.parse(recibido)
@@ -131,7 +136,17 @@ async function enviar<T>(ruta: string, cuerpo: object): Promise<T> {
   return datos as T
 }
 
-async function sumarConsumo(bytes: number): Promise<void> {
+/**
+ * Lo gastado que todavía no se anotó. Durante una sincronización se anota una sola vez al
+ * final: cada escritura en `meta` hace que las pantallas que la leen vuelvan a empezar su
+ * consulta, y con muchas seguidas no llegaban a mostrar nada (p. ej. "Mandarle la app").
+ */
+let consumoSinAnotar = 0
+
+async function anotarConsumo(): Promise<void> {
+  const bytes = consumoSinAnotar
+  if (!bytes) return
+  consumoSinAnotar = 0
   const mes = hoy().slice(0, 7)
   let consumo = { mes, bytes: 0 }
   try {
@@ -261,26 +276,46 @@ async function leerYo(): Promise<Yo | null> {
 
 // ---------- Sincronizar ----------
 
+/**
+ * Lo anotado de varios ejercicios y fechas en una sola consulta (de a uno, con 200 por viaje,
+ * la base quedaba ocupada varios segundos en un teléfono y todas las pantallas esperaban).
+ * Si quedaron dos para lo mismo (datos viejos), el primero es el que se usa al anotar.
+ */
+async function registrosPorClave(claves: [string, string][]): Promise<Map<string, Registro[]>> {
+  const mapa = new Map<string, Registro[]>()
+  if (!claves.length) return mapa
+  for (const r of await db.registros.where('[ejercicioId+fecha]').anyOf(claves).toArray()) {
+    const k = claveRegistro(r.ejercicioId, r.fecha)
+    const lista = mapa.get(k)
+    if (lista) lista.push(r)
+    else mapa.set(k, [r])
+  }
+  return mapa
+}
+
 async function armarEnvio(lote: Pendiente[]): Promise<{ alumnos: FilaAlumno[]; registros: FilaRegistro[] }> {
   const alumnos: FilaAlumno[] = []
   const registros: FilaRegistro[] = []
+  const deAlumnos = lote.filter((p) => p.clave.startsWith('a:'))
+  const deRegistros = lote.filter((p): p is Pendiente & { ejercicioId: string; fecha: string } => !p.clave.startsWith('a:') && !!p.ejercicioId && !!p.fecha)
   await db.transaction('r', db.alumnos, db.registros, async () => {
-    for (const p of lote) {
-      if (p.clave.startsWith('a:')) {
-        const a = await db.alumnos.get(p.alumnoId)
-        if (a) {
-          const alumno = { ...a }
-          delete alumno.v
-          alumnos.push({ id: a.id, v: a.v, actualizado: a.actualizado, baja: null, alumno })
-        } else if (p.baja != null) {
-          alumnos.push({ id: p.alumnoId, v: p.v, actualizado: p.baja, baja: p.baja, alumno: null })
-        }
-      } else if (p.ejercicioId && p.fecha) {
-        const r = await db.registros.where('[ejercicioId+fecha]').equals([p.ejercicioId, p.fecha]).first()
-        if (r) registros.push({ alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha, actualizado: r.actualizado, baja: null, registro: r })
-        else if (p.baja != null && p.registro) {
-          registros.push({ alumnoId: p.alumnoId, ejercicioId: p.ejercicioId, fecha: p.fecha, actualizado: p.baja, baja: p.baja, registro: p.registro })
-        }
+    const locales = await db.alumnos.bulkGet(deAlumnos.map((p) => p.alumnoId))
+    deAlumnos.forEach((p, i) => {
+      const a = locales[i]
+      if (a) {
+        const alumno = { ...a }
+        delete alumno.v
+        alumnos.push({ id: a.id, v: a.v, actualizado: a.actualizado, baja: null, alumno })
+      } else if (p.baja != null) {
+        alumnos.push({ id: p.alumnoId, v: p.v, actualizado: p.baja, baja: p.baja, alumno: null })
+      }
+    })
+    const porClave = await registrosPorClave(deRegistros.map((p) => [p.ejercicioId, p.fecha]))
+    for (const p of deRegistros) {
+      const r = porClave.get(claveRegistro(p.ejercicioId, p.fecha))?.[0]
+      if (r) registros.push({ alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha, actualizado: r.actualizado, baja: null, registro: r })
+      else if (p.baja != null && p.registro) {
+        registros.push({ alumnoId: p.alumnoId, ejercicioId: p.ejercicioId, fecha: p.fecha, actualizado: p.baja, baja: p.baja, registro: p.registro })
       }
     }
   })
@@ -312,40 +347,62 @@ async function aplicarAlumno(f: FilaAlumno): Promise<void> {
   else await db.alumnos.put({ ...f.alumno, v: f.v })
 }
 
-async function aplicarRegistro(f: FilaRegistro): Promise<void> {
-  const clave = claveRegistro(f.ejercicioId, f.fecha)
-  const pendiente = await db.pendientes.get(clave)
-  const local = await db.registros.where('[ejercicioId+fecha]').equals([f.ejercicioId, f.fecha]).first()
-  const mio = local ?? pendiente?.registro
-  if (pendiente && mio && f.registro) {
-    // Hay algo de acá sin subir: se juntan las dos versiones serie por serie y el resultado se sube.
-    const junto = fusionarRegistros(f.registro, mio)
-    if (local) await db.registros.delete(local.id)
-    if (estaVacio(junto)) {
-      await db.pendientes.update(clave, { baja: junto.actualizado, registro: junto })
-    } else {
-      await db.registros.put(junto)
-      await db.pendientes.update(clave, { baja: undefined, registro: undefined })
+/** Todo lo anotado que bajó, de una: se lee lo que hay acá con dos consultas y se escribe en bloque. */
+async function aplicarRegistros(filas: FilaRegistro[]): Promise<void> {
+  if (!filas.length) return
+  const claves = filas.map((f) => claveRegistro(f.ejercicioId, f.fecha))
+  const pendientes = await db.pendientes.bulkGet(claves)
+  const locales = await registrosPorClave(filas.map((f) => [f.ejercicioId, f.fecha]))
+  const borrar = new Set<string>()
+  const poner = new Map<string, Registro>()
+  const pendientesQueSeVan: string[] = []
+  const pendientesQueCambian: Pendiente[] = []
+
+  filas.forEach((f, i) => {
+    const pendiente = pendientes[i]
+    const deAca = locales.get(claves[i]) ?? []
+    const local = deAca[0]
+    const mio = local ?? pendiente?.registro
+    if (pendiente && mio && f.registro) {
+      // Hay algo de acá sin subir: se juntan las dos versiones serie por serie y el resultado se sube.
+      const junto = fusionarRegistros(f.registro, mio)
+      for (const r of deAca) borrar.add(r.id)
+      const sigue = { ...pendiente }
+      if (estaVacio(junto)) {
+        sigue.baja = junto.actualizado
+        sigue.registro = junto
+      } else {
+        poner.set(junto.id, junto)
+        delete sigue.baja
+        delete sigue.registro
+      }
+      pendientesQueCambian.push(sigue)
+      return
     }
-    return
-  }
-  if (pendiente) await db.pendientes.delete(clave)
-  if (local && (f.baja != null || !f.registro || local.id !== f.registro.id)) await db.registros.delete(local.id)
-  if (f.baja == null && f.registro) await db.registros.put(f.registro)
+    if (pendiente) pendientesQueSeVan.push(claves[i])
+    for (const r of deAca) if (f.baja != null || !f.registro || r.id !== f.registro.id) borrar.add(r.id)
+    if (f.baja == null && f.registro) poner.set(f.registro.id, f.registro)
+  })
+
+  for (const id of poner.keys()) borrar.delete(id)
+  if (borrar.size) await db.registros.bulkDelete([...borrar])
+  if (poner.size) await db.registros.bulkPut([...poner.values()])
+  if (pendientesQueSeVan.length) await db.pendientes.bulkDelete(pendientesQueSeVan)
+  if (pendientesQueCambian.length) await db.pendientes.bulkPut(pendientesQueCambian)
 }
 
 async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): Promise<void> {
   await db.transaction('rw', [db.alumnos, db.registros, db.pendientes, db.sala, db.meta], async () => {
     // Lo que se subió y no se volvió a tocar mientras viajaba ya no está pendiente.
-    for (const p of lote) {
-      const actual = await db.pendientes.get(p.clave)
-      if (actual && actual.marca === p.marca) await db.pendientes.delete(p.clave)
-    }
+    const actuales = await db.pendientes.bulkGet(lote.map((p) => p.clave))
+    const subidos = lote.filter((p, i) => actuales[i]?.marca === p.marca).map((p) => p.clave)
+    if (subidos.length) await db.pendientes.bulkDelete(subidos)
     for (const f of res.alumnos) await aplicarAlumno(f)
-    for (const f of res.registros) await aplicarRegistro(f)
+    await aplicarRegistros(res.registros)
     await escribirMeta(META_DESDE, String(res.hasta))
-    await escribirMeta(META_YO, JSON.stringify(res.yo))
-    await escribirMeta(META_ULTIMA, String(Date.now()))
+    // Casi nunca cambia: se escribe solo si cambió (ver `consumoSinAnotar`).
+    const yo = JSON.stringify(res.yo)
+    if ((await leerMeta(META_YO)) !== yo) await escribirMeta(META_YO, yo)
   })
 }
 
@@ -359,8 +416,9 @@ async function ciclo(): Promise<void> {
     const res = await enviar<RespuestaSincronizar>('/sincronizar', { token, desde, alumnos, registros })
     await aplicarRespuesta(res, lote)
     // Sigue si quedó algo por bajar o algo nuevo por subir (lo que se juntó o se anotó mientras tanto).
-    if (!res.mas && (await db.pendientes.count()) === 0) return
+    if (!res.mas && (await db.pendientes.count()) === 0) break
   }
+  await escribirMeta(META_ULTIMA, String(Date.now()))
 }
 
 // ---------- Cuándo ----------
@@ -456,6 +514,7 @@ export function sincronizarAhora(opciones: { aMano?: boolean } = {}): Promise<vo
       }
     } finally {
       enCurso = null
+      void anotarConsumo()
     }
   })()
   return enCurso
@@ -489,6 +548,8 @@ async function unaVez(aMano: boolean): Promise<void> {
 }
 
 async function siHaceRato(): Promise<void> {
+  // Volver a la app avisa dos veces (ventana y pantalla): con una vuelta en curso alcanza.
+  if (enCurso) return
   const ultima = Number(await leerMeta(META_ULTIMA)) || 0
   if ((await db.pendientes.count()) > 0 || Date.now() - ultima > MINIMO_AL_VOLVER) await sincronizarAhora()
 }
@@ -508,6 +569,8 @@ export function iniciarSincronizacion(): void {
     }
   })
   window.addEventListener('online', intentar)
+  // En la compu, pasar de otra ventana a esta no cambia la visibilidad.
+  window.addEventListener('focus', intentar)
   // Pasó de datos a Wi-Fi.
   conexion()?.addEventListener?.('change', intentar)
   setInterval(() => {
@@ -563,7 +626,18 @@ export function useConectado(): Conectado | undefined {
   })
 }
 
+/**
+ * Quién es este dispositivo (null: no está conectado). Consulta aparte y chica: lee dos datos
+ * que casi nunca cambian, así no espera a que termine una sincronización larga.
+ */
+export function useYo(): Yo | null | undefined {
+  return useLiveQuery(async () => {
+    const [token, yo] = await Promise.all([leerMeta(META_TOKEN), leerYo()])
+    return token ? yo : null
+  })
+}
+
 /** El alumno ve solo su rutina: sin editar, sin otros alumnos. */
 export function useEsAlumno(): boolean {
-  return useConectado()?.yo?.rol === 'alumno'
+  return useYo()?.rol === 'alumno'
 }

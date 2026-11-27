@@ -11,7 +11,8 @@ import {
   useRegistrosAlumno,
   type HistorialEjercicio,
 } from '../lib/consultas'
-import { guardarRegistro } from '../lib/datos'
+import { guardarRegistro, type CambioRegistro } from '../lib/datos'
+import { cuandoNotaDe, cuandoSerie } from '../lib/protocolo'
 import { avisarError } from '../lib/aviso'
 import type { Ejercicio, Registro } from '../lib/tipos'
 import { useHoy } from '../lib/hooks'
@@ -236,14 +237,28 @@ export default function SesionPage() {
   )
 }
 
-function mismosPesos(a: (number | null)[], b: (number | null)[]): boolean {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? null) !== (b[i] ?? null)) return false
-  return true
+/** Para marcar cuándo se escribió algo (en los manejadores de eventos). */
+const ahora = (): number => Date.now()
+
+/** Lo que se está escribiendo en un campo y cuándo. */
+interface Borrador {
+  texto: string
+  cuando: number
 }
 
-function textosIniciales(registro: Registro | undefined, series: number): string[] {
-  const pesos = registro?.pesos ?? []
-  return Array.from({ length: Math.max(series, pesos.length) }, (_, i) => pesoATexto(pesos[i]))
+/**
+ * La base ya tiene lo escrito, o algo más nuevo (de otro dispositivo): el borrador sobra.
+ * Si todavía no, se sigue mostrando lo escrito (la grabación puede tardar si la base está ocupada).
+ */
+function pesoYaEnBase(registro: Registro | undefined, i: number, b: Borrador): boolean {
+  const valor = leerPeso(b.texto)
+  if (valor !== undefined && valor === (registro?.pesos[i] ?? null)) return true
+  return !!registro && cuandoSerie(registro, i) >= b.cuando
+}
+
+function notaYaEnBase(registro: Registro | undefined, b: Borrador): boolean {
+  if ((registro?.nota ?? '') === b.texto) return true
+  return !!registro && cuandoNotaDe(registro) >= b.cuando
 }
 
 /** Enter en el teclado numérico pasa a la próxima serie, aunque sea del ejercicio siguiente. */
@@ -274,39 +289,33 @@ function TarjetaEjercicio({
   registro: Registro | undefined
   historial: HistorialEjercicio | undefined
 }) {
-  // Lo que se tipea manda mientras la tarjeta está en pantalla.
-  const [textos, setTextos] = useState(() => textosIniciales(registro, ejercicio.series))
-  const [nota, setNota] = useState(registro?.nota ?? '')
-  const [notaAbierta, setNotaAbierta] = useState(!!registro?.nota)
+  // Cada campo muestra lo que hay en la base, así lo que llega de otro dispositivo aparece solo.
+  // Mientras se escribe (y hasta que la base lo tenga) se muestra lo escrito. Al grabar viaja solo
+  // la serie que se tocó: una pantalla atrasada nunca pisa las otras con lo viejo.
+  const [borradores, setBorradores] = useState<Record<number, Borrador>>({})
+  const [borradorNota, setBorradorNota] = useState<Borrador | null>(null)
+  const [seriesAgregadas, setSeriesAgregadas] = useState(0)
+  const [notaAbierta, setNotaAbierta] = useState(false)
   const [errorGuardado, setErrorGuardado] = useState(false)
   const ultimoGuardado = useRef<Promise<void>>(Promise.resolve())
-  // Lo último que se sabe de la base y el campo que se está escribiendo.
-  const [conocido, setConocido] = useState(() => ({ pesos: registro?.pesos ?? [], nota: registro?.nota ?? '' }))
   const [enFoco, setEnFoco] = useState<number | 'nota' | null>(null)
 
-  // Lo que llega de otro dispositivo (lo anotó el alumno o el profe, o se juntó al sincronizar) entra
-  // serie por serie; la serie que se está escribiendo no se toca. Lo que guarda esta misma tarjeta
-  // vuelve igual y no cambia nada.
-  const enBase = { pesos: registro?.pesos ?? [], nota: registro?.nota ?? '' }
-  if (!mismosPesos(enBase.pesos, conocido.pesos) || enBase.nota !== conocido.nota) {
-    const antes = conocido
-    setConocido(enBase)
-    setTextos((t) => {
-      const nuevos = [...t]
-      for (let i = 0; i < Math.max(enBase.pesos.length, antes.pesos.length); i++) {
-        if (i !== enFoco && (enBase.pesos[i] ?? null) !== (antes.pesos[i] ?? null)) nuevos[i] = pesoATexto(enBase.pesos[i])
-      }
-      return nuevos
+  const sobran = Object.entries(borradores).filter(([k, b]) => Number(k) !== enFoco && pesoYaEnBase(registro, Number(k), b))
+  if (sobran.length) {
+    setBorradores((actuales) => {
+      const quedan = { ...actuales }
+      for (const [k, b] of sobran) if (quedan[Number(k)] === b) delete quedan[Number(k)]
+      return quedan
     })
-    if (enBase.nota !== antes.nota && enFoco !== 'nota') {
-      setNota(enBase.nota)
-      if (enBase.nota) setNotaAbierta(true)
-    }
   }
+  if (borradorNota && enFoco !== 'nota' && notaYaEnBase(registro, borradorNota)) setBorradorNota(null)
 
-  const series = Math.max(ejercicio.series, textos.length)
-  const celdas = Array.from({ length: series }, (_, i) => textos[i] ?? '')
+  const pesosBase = registro?.pesos ?? []
+  const series = Math.max(ejercicio.series, pesosBase.length, seriesAgregadas, ...Object.keys(borradores).map((k) => Number(k) + 1))
+  const celdas = Array.from({ length: series }, (_, i) => borradores[i]?.texto ?? pesoATexto(pesosBase[i]))
   const pesos = celdas.map((t) => leerPeso(t) ?? null)
+  const nota = borradorNota?.texto ?? registro?.nota ?? ''
+  const mostrarNota = notaAbierta || !!nota || enFoco === 'nota'
 
   const anterior = historial ? anteriorA(historial.registros, fecha, ejercicio.id) : null
   const notaAnterior = historial ? notaAnteriorA(historial.registros, fecha) : null
@@ -317,11 +326,10 @@ function TarjetaEjercicio({
   const vacio = pesos.every((p) => p == null)
   const hayInvalidos = celdas.some((t) => leerPeso(t) === undefined)
 
-  function guardar(nuevosTextos: string[], nuevaNota: string) {
-    const nuevosPesos = nuevosTextos.map((t) => leerPeso(t) ?? null)
+  function guardar(cambio: CambioRegistro) {
     // Encadenado: si se tipea rápido, las escrituras llegan en orden.
     ultimoGuardado.current = ultimoGuardado.current
-      .then(() => guardarRegistro({ alumnoId, ejercicio, fecha, pesos: nuevosPesos, nota: nuevaNota, sala }))
+      .then(() => guardarRegistro({ alumnoId, ejercicio, fecha, cambio, sala }))
       .then(
         () => setErrorGuardado(false),
         (e: unknown) => {
@@ -332,18 +340,42 @@ function TarjetaEjercicio({
       )
   }
 
-  function cambiarPeso(i: number, valor: string) {
-    const nuevos = [...celdas]
-    nuevos[i] = valor
-    setTextos(nuevos)
-    guardar(nuevos, nota)
+  function cambiarPeso(i: number, texto: string) {
+    const cuando = ahora()
+    setBorradores((b) => ({ ...b, [i]: { texto, cuando } }))
+    // Lo que no es un número queda en rojo y no se graba: en la base sigue lo anterior.
+    const valor = leerPeso(texto)
+    if (valor !== undefined) guardar({ pesos: { [i]: valor }, cuando })
+  }
+
+  function cambiarNota(texto: string) {
+    const cuando = ahora()
+    setBorradorNota({ texto, cuando })
+    guardar({ nota: texto, cuando })
   }
 
   function repetirAnterior() {
     if (!anterior) return
-    const nuevos = Array.from({ length: Math.max(ejercicio.series, anterior.pesos.length) }, (_, i) => pesoATexto(anterior.pesos[i]))
-    setTextos(nuevos)
-    guardar(nuevos, nota)
+    const cuando = ahora()
+    const nuevos: Record<number, Borrador> = {}
+    const cambio: Record<number, number | null> = {}
+    anterior.pesos.forEach((p, i) => {
+      nuevos[i] = { texto: pesoATexto(p), cuando }
+      cambio[i] = p ?? null
+    })
+    setBorradores(nuevos)
+    guardar({ pesos: cambio, cuando })
+  }
+
+  /** Vuelve a grabar todo lo escrito que la base todavía no tiene. */
+  function reintentar() {
+    const cuando = ahora()
+    const cambio: Record<number, number | null> = {}
+    for (const [k, b] of Object.entries(borradores)) {
+      const valor = leerPeso(b.texto)
+      if (valor !== undefined) cambio[Number(k)] = valor
+    }
+    guardar({ pesos: cambio, ...(borradorNota ? { nota: borradorNota.texto } : {}), cuando })
   }
 
   return (
@@ -398,7 +430,7 @@ function TarjetaEjercicio({
             </span>
           )}
         </div>
-        {!notaAbierta && (
+        {!mostrarNota && (
           <BotonIcono etiqueta={`Agregar nota a ${ejercicio.nombre}`} className="-mr-2 h-10 w-10 shrink-0 text-texto-3" onClick={() => setNotaAbierta(true)}>
             <MessageSquareText className="h-5 w-5" />
           </BotonIcono>
@@ -441,7 +473,7 @@ function TarjetaEjercicio({
         {series < MAX_SERIES && (
           <button
             type="button"
-            onClick={() => setTextos([...celdas, ''])}
+            onClick={() => setSeriesAgregadas(series + 1)}
             aria-label="Agregar una serie"
             className="mt-[18px] flex h-12 items-center justify-center rounded-xl border border-dashed border-borde text-texto-3 active:bg-sup-2"
           >
@@ -454,7 +486,7 @@ function TarjetaEjercicio({
       {errorGuardado && (
         <button
           type="button"
-          onClick={() => guardar(celdas, nota)}
+          onClick={reintentar}
           className="mt-2 w-full rounded-lg bg-peligro-suave px-3 py-2.5 text-sm font-semibold text-peligro active:brightness-95"
         >
           No se pudo guardar. Tocá para reintentar.
@@ -465,16 +497,16 @@ function TarjetaEjercicio({
           Repetir pesos del {fechaCorta(anterior.fecha)}
         </button>
       )}
-      {notaAbierta && (
+      {mostrarNota && (
         <textarea
           // Si ya había nota se muestra abierta al entrar; si no, se abrió con el botón.
-          autoFocus={!registro?.nota}
+          autoFocus={!nota}
           value={nota}
-          onChange={(e) => {
-            setNota(e.target.value)
-            guardar(celdas, e.target.value)
+          onChange={(e) => cambiarNota(e.target.value)}
+          onFocus={() => {
+            setEnFoco('nota')
+            setNotaAbierta(true)
           }}
-          onFocus={() => setEnFoco('nota')}
           onBlur={() => setEnFoco(null)}
           rows={2}
           placeholder="Nota (ej.: le costó la última serie)"

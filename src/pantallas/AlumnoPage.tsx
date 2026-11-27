@@ -10,7 +10,7 @@ import type { Alumno, Registro, Rutina } from '../lib/tipos'
 import { fechaCorta, haceCuanto } from '../lib/util'
 import { Boton, BotonIcono, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useVolver } from '../componentes/ui'
 import { HojaCodigo, IndicadorSinc } from '../componentes/EnLinea'
-import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion } from '../lib/sincronizacion'
+import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion, useYo } from '../lib/sincronizacion'
 import type { RespuestaInvitacion } from '../lib/protocolo'
 
 export default function AlumnoPage() {
@@ -21,8 +21,9 @@ export default function AlumnoPage() {
   const hoyISO = useHoy()
   const sala = useSala()
   const conectado = useConectado()
+  const yo = useYo()
   const { problema } = useEstadoSincronizacion()
-  const esAlumno = conectado?.yo?.rol === 'alumno'
+  const esAlumno = yo?.rol === 'alumno'
   const [hojaLink, setHojaLink] = useState(false)
   const [invitacion, setInvitacion] = useState<RespuestaInvitacion | null>(null)
 
@@ -186,7 +187,7 @@ export default function AlumnoPage() {
           </div>
         )}
 
-        {conectado?.yo?.rol === 'profe' && (
+        {yo?.rol === 'profe' && (
           <Boton variante="secundario" className="mt-2 w-full" onClick={() => void abrirLink()}>
             <Share2 className="h-5 w-5 text-acento" /> Mandarle la app a {alumno.nombre}
           </Boton>

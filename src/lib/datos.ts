@@ -2,7 +2,7 @@ import { db } from './db'
 import type { Alumno, Dia, DiaParseado, Ejercicio, Registro, Rutina } from './tipos'
 import { claveEjercicio, hoy, uid } from './util'
 import { entrarEnSala } from './sala'
-import { sellarCambios } from './protocolo'
+import { cuandoNotaDe, cuandoSerie, sellarCambios } from './protocolo'
 import { anotarAlumno, anotarBajaAlumno, anotarBajaRegistro, anotarRegistro } from './sincronizacion'
 
 // Pide al navegador que no borre los datos si el teléfono se queda sin espacio.
@@ -222,25 +222,60 @@ export async function borrarEjercicio(alumnoId: string, rutinaId: string, diaId:
 
 // ---------- Lo anotado ----------
 
-/** Un registro por ejercicio y fecha. Si queda sin pesos ni nota, se borra. */
+/** Hasta cuántas series se guardan por ejercicio (el servidor acepta hasta 30). */
+const MAX_SERIES_GUARDADAS = 30
+
+/**
+ * Lo que se tocó en la tarjeta: solo esas series y, si viene, la nota. `cuando` es el momento en
+ * que se escribió (no el de la grabación, que puede demorar si la base está ocupada).
+ */
+export interface CambioRegistro {
+  pesos?: Record<number, number | null>
+  nota?: string
+  cuando: number
+}
+
+function mismasSeries(a: (number | null)[], b: (number | null)[]): boolean {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? null) !== (b[i] ?? null)) return false
+  return true
+}
+
+/**
+ * Un registro por ejercicio y fecha. Se aplica solo lo que se tocó sobre lo que ya hay en la
+ * base, y solo si es más nuevo que lo que hay: si la pantalla quedó atrasada (la base tardó en
+ * responder o llegó algo de otro dispositivo), las otras series no se pisan con lo viejo.
+ * Si queda sin pesos ni nota, se borra.
+ */
 export async function guardarRegistro(p: {
   alumnoId: string
   ejercicio: Ejercicio
   fecha: string
-  pesos: (number | null)[]
-  nota: string
+  cambio: CambioRegistro
   /** Si se anota hoy: el alumno entra (o sigue) en sala con ese día. */
   sala?: { rutinaId: string; diaId: string }
 }): Promise<void> {
-  const pesos = [...p.pesos]
-  // Las series extra vacías al final no suman nada.
-  while (pesos.length > p.ejercicio.series && pesos[pesos.length - 1] == null) pesos.pop()
-  const vacio = pesos.every((x) => x == null) && !p.nota.trim()
+  const { cuando } = p.cambio
+  let quedoAnotado = false
 
   await db.transaction('rw', db.registros, db.pendientes, async () => {
     const existente = await db.registros.where('[ejercicioId+fecha]').equals([p.ejercicio.id, p.fecha]).first()
+    const pesos = [...(existente?.pesos ?? [])]
+    for (const [k, valor] of Object.entries(p.cambio.pesos ?? {})) {
+      const i = Number(k)
+      if (!Number.isInteger(i) || i < 0 || i >= MAX_SERIES_GUARDADAS) continue
+      if (existente && cuandoSerie(existente, i) > cuando) continue
+      while (pesos.length < i) pesos.push(null)
+      pesos[i] = valor
+    }
+    // Las series extra vacías al final no suman nada.
+    while (pesos.length > p.ejercicio.series && pesos[pesos.length - 1] == null) pesos.pop()
+    const notaNueva = p.cambio.nota !== undefined && !(existente && cuandoNotaDe(existente) > cuando)
+    const nota = notaNueva ? (p.cambio.nota ?? '') : (existente?.nota ?? '')
+    const vacio = pesos.every((x) => x == null) && !nota.trim()
+    quedoAnotado = !vacio
     if (vacio && !existente) return
-    const ahora = Date.now()
+    if (existente && mismasSeries(existente.pesos, pesos) && existente.nota === nota) return
+
     const registro: Registro = {
       id: existente?.id ?? uid(),
       alumnoId: p.alumnoId,
@@ -249,10 +284,10 @@ export async function guardarRegistro(p: {
       nombre: p.ejercicio.nombre,
       fecha: p.fecha,
       pesos: vacio ? [] : pesos,
-      nota: vacio ? '' : p.nota,
-      actualizado: ahora,
+      nota: vacio ? '' : nota,
+      actualizado: Math.max(Date.now(), existente?.actualizado ?? 0),
       // Cuándo se tocó cada serie: si el profe y el alumno anotan lo mismo sin señal, al juntar gana lo último.
-      ...sellarCambios(existente, vacio ? [] : pesos, vacio ? '' : p.nota, ahora),
+      ...sellarCambios(existente, vacio ? [] : pesos, vacio ? '' : nota, cuando),
     }
     if (vacio && existente) {
       await db.registros.delete(existente.id)
@@ -263,5 +298,5 @@ export async function guardarRegistro(p: {
     await anotarRegistro(registro)
   })
   void pedirPersistencia()
-  if (p.sala && !vacio) await entrarEnSala(p.alumnoId, p.sala.rutinaId, p.sala.diaId)
+  if (p.sala && quedoAnotado) await entrarEnSala(p.alumnoId, p.sala.rutinaId, p.sala.diaId)
 }

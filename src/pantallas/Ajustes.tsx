@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Download, RefreshCw, Share2, Smartphone, Upload } from 'lucide-react'
 import { db, leerMeta } from '../lib/db'
@@ -24,9 +24,21 @@ function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) 
 export default function Ajustes() {
   const estado = useLiveQuery(async () => {
     const [alumnos, registros, ultimaCopia] = await Promise.all([db.alumnos.count(), db.registros.count(), leerMeta(META_ULTIMA_COPIA)])
-    const persistente = (await navigator.storage?.persisted?.()) ?? false
-    return { alumnos, registros, ultimaCopia, persistente }
+    return { alumnos, registros, ultimaCopia }
   })
+  // persisted() no es de la base: se pregunta aparte, así las cantidades no esperan por él.
+  const [persistenteAlAbrir, setPersistenteAlAbrir] = useState<boolean | null>(null)
+  useEffect(() => {
+    let vigente = true
+    const pregunta = navigator.storage?.persisted?.() ?? Promise.resolve(false)
+    pregunta.then(
+      (v) => vigente && setPersistenteAlAbrir(v),
+      () => vigente && setPersistenteAlAbrir(false),
+    )
+    return () => {
+      vigente = false
+    }
+  }, [])
   const puedeInstalar = usePuedeInstalar()
   const conectado = useConectado()
   const yo = conectado?.yo
@@ -34,9 +46,9 @@ export default function Ajustes() {
   const [aRestaurar, setARestaurar] = useState<Copia | null>(null)
   const [trabajando, setTrabajando] = useState(false)
   const [buscando, setBuscando] = useState(false)
-  // persisted() no es un cambio en la base: la consulta viva no se entera sola.
   const [persistenteAhora, setPersistenteAhora] = useState(false)
-  const persistente = persistenteAhora || !!estado?.persistente
+  const persistente = persistenteAhora || persistenteAlAbrir === true
+  const sabePersistente = persistenteAhora || persistenteAlAbrir !== null
 
   const puedeCompartir = typeof navigator.canShare === 'function' && navigator.canShare({ files: [new File(['{}'], 'x.txt', { type: 'text/plain' })] })
 
@@ -176,9 +188,9 @@ export default function Ajustes() {
             <dt className="text-texto-2">Ejercicios anotados</dt>
             <dd className="text-right font-semibold tabular-nums">{estado?.registros ?? '–'}</dd>
             <dt className="text-texto-2">Protegidos de borrado automático</dt>
-            <dd className="text-right font-semibold">{estado ? (persistente ? 'Sí' : 'No') : '–'}</dd>
+            <dd className="text-right font-semibold">{sabePersistente ? (persistente ? 'Sí' : 'No') : '–'}</dd>
           </dl>
-          {estado && !persistente && (
+          {sabePersistente && !persistente && (
             <Boton
               variante="secundario"
               className="mt-4 w-full text-sm"

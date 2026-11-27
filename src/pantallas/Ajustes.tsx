@@ -10,7 +10,39 @@ import { buscarActualizacion } from '../lib/actualizacion'
 import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
 import { Boton, Confirmar, Encabezado, Pagina } from '../componentes/ui'
 import { EnLineaAjustes } from '../componentes/EnLinea'
-import { API, useConectado } from '../lib/sincronizacion'
+import { API, useConectado, useDiagnostico } from '../lib/sincronizacion'
+
+/**
+ * Qué está haciendo la sincronización en este teléfono y cuánto tarda la base en responder.
+ * No depende de consultas vivas: se ve aunque la base esté ocupada.
+ */
+function DiagnosticoSinc() {
+  const d = useDiagnostico()
+  const [lectura, setLectura] = useState<number | null>(null)
+  useEffect(() => {
+    let vigente = true
+    const inicio = performance.now()
+    db.meta.get('sinc.token').then(
+      () => vigente && setLectura(Math.round(performance.now() - inicio)),
+      () => vigente && setLectura(-1),
+    )
+    return () => {
+      vigente = false
+    }
+  }, [])
+  const motivos = Object.entries(d.motivos)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(' · ')
+  return (
+    <p className="mt-3 break-words text-xs text-texto-3">
+      Diagnóstico: leer la base {lectura === null ? 'esperando…' : lectura < 0 ? 'falló' : `${lectura} ms`} · {d.vueltas} viajes desde que se abrió la app (bajaron{' '}
+      {d.bajadas}, subieron {d.subidas})
+      {d.ultima &&
+        ` · último a las ${new Date(d.ultima.cuando).toLocaleTimeString('es-AR')}, tardó ${d.ultima.ms} ms, bajó ${d.ultima.bajo}${d.ultima.mas ? ' y faltaba más' : ''}`}
+      {motivos && ` · disparos: ${motivos}`}
+    </p>
+  )
+}
 
 function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
@@ -210,6 +242,7 @@ export default function Ajustes() {
             Instalada: <span className="font-semibold tabular-nums text-texto">{__VERSION__}</span>
           </p>
           <p className="mt-1 text-xs text-texto-3">Se actualiza sola al abrirla con internet. Si sabés que hay una nueva y no aparece, buscala acá.</p>
+          {API && <DiagnosticoSinc />}
           <Boton
             variante="secundario"
             className="mt-4 w-full"

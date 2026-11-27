@@ -37,11 +37,15 @@ const LOTE = 200
 /** Mientras la app está abierta, cada cuánto se fija si el otro cargó algo. */
 const CADA = 2 * 60_000
 /**
- * Al volver a la app (o a la ventana, en la compu) pregunta si hay algo nuevo, salvo que recién
- * lo haya hecho: así lo que anotó otro dispositivo aparece enseguida. Cada consulta sin cambios
- * gasta alrededor de 1 KB.
+ * Al volver a la app no pregunta de nuevo si recién sincronizó. Con 5 s (2fed64b) y los avisos
+ * de la red, un teléfono podía sincronizar casi sin parar y la base no le quedaba libre a las pantallas.
  */
-const MINIMO_AL_VOLVER = 5_000
+const MINIMO_AL_VOLVER = 60_000
+/**
+ * Menos de 50 por escritura: con 50 o más, Dexie avisa "cambió toda la tabla" y todas las
+ * pantallas que leen esa tabla vuelven a empezar su consulta.
+ */
+const TROZO = 40
 /** Después de anotar, espera un poco: varias series seguidas viajan juntas. */
 const ESPERA_TRAS_CAMBIO = 4_000
 /** Cabeceras y cifrado de cada pedido, aproximado, para la cuenta de datos usados. */
@@ -198,6 +202,7 @@ export async function conectar(codigo: string): Promise<Yo> {
     await escribirMeta(META_DESDE, '0')
     await db.meta.bulkDelete([META_ULTIMA, META_DESCONECTADO])
   })
+  guardarYoLocal(r.yo)
   cambiarEstado({ problema: null, mensaje: '' })
   void sincronizarAhora({ aMano: true }).catch(() => {})
   return r.yo
@@ -214,6 +219,7 @@ export async function desconectar(): Promise<void> {
     await db.pendientes.clear()
     if (yo?.rol === 'alumno') await Promise.all([db.alumnos.clear(), db.registros.clear(), db.sala.clear()])
   })
+  guardarYoLocal(null)
   cambiarEstado({ problema: null, mensaje: '' })
 }
 
@@ -228,6 +234,7 @@ async function olvidarEsteDispositivo(): Promise<void> {
     await db.meta.bulkDelete([META_TOKEN, META_YO, META_DESDE, META_ULTIMA])
     await escribirMeta(META_DESCONECTADO, JSON.stringify({ cuando: Date.now(), rol: yo?.rol ?? 'profe' }))
   })
+  guardarYoLocal(null)
 }
 
 export async function olvidarAvisoDesconectado(): Promise<void> {
@@ -386,9 +393,10 @@ async function aplicarRegistros(filas: FilaRegistro[]): Promise<void> {
 
   for (const id of poner.keys()) borrar.delete(id)
   if (borrar.size) await db.registros.bulkDelete([...borrar])
-  if (poner.size) await db.registros.bulkPut([...poner.values()])
+  const aPoner = [...poner.values()]
+  for (let i = 0; i < aPoner.length; i += TROZO) await db.registros.bulkPut(aPoner.slice(i, i + TROZO))
   if (pendientesQueSeVan.length) await db.pendientes.bulkDelete(pendientesQueSeVan)
-  if (pendientesQueCambian.length) await db.pendientes.bulkPut(pendientesQueCambian)
+  for (let i = 0; i < pendientesQueCambian.length; i += TROZO) await db.pendientes.bulkPut(pendientesQueCambian.slice(i, i + TROZO))
 }
 
 async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): Promise<void> {
@@ -410,11 +418,18 @@ async function ciclo(): Promise<void> {
   const token = await leerMeta(META_TOKEN)
   if (!token) return
   for (let vuelta = 0; vuelta < 30; vuelta++) {
+    const inicio = performance.now()
     const desde = Number(await leerMeta(META_DESDE)) || 0
     const lote = await db.pendientes.limit(LOTE).toArray()
     const { alumnos, registros } = await armarEnvio(lote)
     const res = await enviar<RespuestaSincronizar>('/sincronizar', { token, desde, alumnos, registros })
     await aplicarRespuesta(res, lote)
+    anotarVuelta({
+      ms: Math.round(performance.now() - inicio),
+      subio: alumnos.length + registros.length,
+      bajo: res.alumnos.length + res.registros.length,
+      mas: res.mas,
+    })
     // Sigue si quedó algo por bajar o algo nuevo por subir (lo que se juntó o se anotó mientras tanto).
     if (!res.mas && (await db.pendientes.count()) === 0) break
   }
@@ -482,6 +497,45 @@ export function useEstadoSincronizacion(): EstadoSinc {
   )
 }
 
+// ---------- Diagnóstico ----------
+// En memoria, no en la base: se ve en Ajustes aunque la base esté ocupada.
+
+export interface Diagnostico {
+  /** Pedidos a /sincronizar desde que se abrió la app. */
+  vueltas: number
+  bajadas: number
+  subidas: number
+  ultima: { cuando: number; ms: number; bajo: number; subio: number; mas: boolean } | null
+  /** Qué disparó cada sincronización (y cuántos avisos de la red llegaron). */
+  motivos: Record<string, number>
+}
+
+let diagnostico: Diagnostico = { vueltas: 0, bajadas: 0, subidas: 0, ultima: null, motivos: {} }
+const oyentesDiagnostico = new Set<() => void>()
+
+function cambiarDiagnostico(cambio: (d: Diagnostico) => Diagnostico): void {
+  diagnostico = cambio(diagnostico)
+  oyentesDiagnostico.forEach((f) => f())
+}
+
+function anotarVuelta(v: { ms: number; subio: number; bajo: number; mas: boolean }): void {
+  cambiarDiagnostico((d) => ({ ...d, vueltas: d.vueltas + 1, bajadas: d.bajadas + v.bajo, subidas: d.subidas + v.subio, ultima: { cuando: Date.now(), ...v } }))
+}
+
+function anotarMotivo(motivo: string): void {
+  cambiarDiagnostico((d) => ({ ...d, motivos: { ...d.motivos, [motivo]: (d.motivos[motivo] ?? 0) + 1 } }))
+}
+
+export function useDiagnostico(): Diagnostico {
+  return useSyncExternalStore(
+    (f) => {
+      oyentesDiagnostico.add(f)
+      return () => oyentesDiagnostico.delete(f)
+    },
+    () => diagnostico,
+  )
+}
+
 let temporizador: ReturnType<typeof setTimeout> | undefined
 
 export function pedirSincronizacion(): void {
@@ -489,7 +543,7 @@ export function pedirSincronizacion(): void {
   clearTimeout(temporizador)
   temporizador = setTimeout(() => {
     temporizador = undefined
-    void sincronizarAhora().catch(() => {})
+    void sincronizarAhora({ motivo: 'anotó algo' }).catch(() => {})
   }, ESPERA_TRAS_CAMBIO)
 }
 
@@ -497,8 +551,9 @@ let enCurso: Promise<void> | null = null
 let otraVez: { aMano: boolean } | null = null
 
 /** `aMano`: lo pidió el usuario con el botón (sincroniza aunque esté con datos y en manual, y avisa si falla). */
-export function sincronizarAhora(opciones: { aMano?: boolean } = {}): Promise<void> {
+export function sincronizarAhora(opciones: { aMano?: boolean; motivo?: string } = {}): Promise<void> {
   const aMano = opciones.aMano === true
+  anotarMotivo(opciones.motivo ?? (aMano ? 'a mano' : 'otro'))
   if (enCurso) {
     otraVez = { aMano: aMano || (otraVez?.aMano ?? false) }
     return enCurso
@@ -547,34 +602,39 @@ async function unaVez(aMano: boolean): Promise<void> {
   }
 }
 
-async function siHaceRato(): Promise<void> {
-  // Volver a la app avisa dos veces (ventana y pantalla): con una vuelta en curso alcanza.
+async function siHaceRato(motivo: string): Promise<void> {
   if (enCurso) return
   const ultima = Number(await leerMeta(META_ULTIMA)) || 0
-  if ((await db.pendientes.count()) > 0 || Date.now() - ultima > MINIMO_AL_VOLVER) await sincronizarAhora()
+  if ((await db.pendientes.count()) > 0 || Date.now() - ultima > MINIMO_AL_VOLVER) await sincronizarAhora({ motivo })
 }
 
 /** Se llama una vez al abrir la app. */
 export function iniciarSincronizacion(): void {
   if (!API) return
-  const intentar = () => void siHaceRato().catch(() => {})
-  intentar()
+  const intentar = (motivo: string) => void siHaceRato(motivo).catch(() => {})
+  intentar('al abrir')
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') intentar()
+    if (document.visibilityState === 'visible') intentar('al volver')
     // Se va de la app con algo recién anotado: se sube ya, sin esperar.
     else if (temporizador !== undefined) {
       clearTimeout(temporizador)
       temporizador = undefined
-      void sincronizarAhora().catch(() => {})
+      void sincronizarAhora({ motivo: 'al salir' }).catch(() => {})
     }
   })
-  window.addEventListener('online', intentar)
-  // En la compu, pasar de otra ventana a esta no cambia la visibilidad.
-  window.addEventListener('focus', intentar)
-  // Pasó de datos a Wi-Fi.
-  conexion()?.addEventListener?.('change', intentar)
+  window.addEventListener('online', () => intentar('volvió la señal'))
+  // Pasó de datos a Wi-Fi. Android también avisa cada vez que cambia la velocidad que mide:
+  // eso no dispara nada (se cuenta para el diagnóstico).
+  let tipoRed = conexion()?.type
+  conexion()?.addEventListener?.('change', () => {
+    anotarMotivo('aviso de la red')
+    const tipo = conexion()?.type
+    if (tipo === tipoRed) return
+    tipoRed = tipo
+    intentar('cambió la red')
+  })
   setInterval(() => {
-    if (document.visibilityState === 'visible') void sincronizarAhora().catch(() => {})
+    if (document.visibilityState === 'visible') void sincronizarAhora({ motivo: 'cada 2 min' }).catch(() => {})
   }, CADA)
 }
 
@@ -626,15 +686,39 @@ export function useConectado(): Conectado | undefined {
   })
 }
 
-/**
- * Quién es este dispositivo (null: no está conectado). Consulta aparte y chica: lee dos datos
- * que casi nunca cambian, así no espera a que termine una sincronización larga.
- */
+// Quién es este dispositivo también queda en localStorage, que se lee al instante: la pantalla
+// no espera a la base (si está ocupada, el botón "Mandarle la app" tardaba minutos).
+const CLAVE_YO_LOCAL = 'gym-rutinas.yo'
+
+function yoGuardadoLocal(): Yo | null | undefined {
+  try {
+    const crudo = localStorage.getItem(CLAVE_YO_LOCAL)
+    return crudo === null ? undefined : (JSON.parse(crudo) as Yo | null)
+  } catch {
+    return undefined
+  }
+}
+
+function guardarYoLocal(yo: Yo | null): void {
+  try {
+    localStorage.setItem(CLAVE_YO_LOCAL, JSON.stringify(yo))
+  } catch {
+    // Sin localStorage queda solo la consulta a la base.
+  }
+}
+
+/** Quién es este dispositivo (null: no está conectado). Primero lo guardado al instante; después, la base. */
 export function useYo(): Yo | null | undefined {
-  return useLiveQuery(async () => {
-    const [token, yo] = await Promise.all([leerMeta(META_TOKEN), leerYo()])
-    return token ? yo : null
-  })
+  return useLiveQuery(
+    async () => {
+      const [token, yo] = await Promise.all([leerMeta(META_TOKEN), leerYo()])
+      const actual = token ? yo : null
+      guardarYoLocal(actual)
+      return actual
+    },
+    [],
+    yoGuardadoLocal(),
+  )
 }
 
 /** El alumno ve solo su rutina: sin editar, sin otros alumnos. */

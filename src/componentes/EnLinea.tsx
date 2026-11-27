@@ -15,6 +15,7 @@ import {
   sincronizarAhora,
   useConectado,
   useEstadoSincronizacion,
+  useYo,
   type Conectado,
 } from '../lib/sincronizacion'
 import { fechaCorta, fechaLarga, fechaISO } from '../lib/util'
@@ -50,27 +51,30 @@ function cambios(n: number): string {
 
 /** Botón chico del encabezado: cómo está la sincronización, y tocándolo se sincroniza. */
 export function IndicadorSinc() {
+  // Se muestra apenas se sabe que está conectado (al instante); lo demás llega cuando la base responde.
+  const yo = useYo()
   const c = useConectado()
   const e = useEstadoSincronizacion()
-  if (!API || !c?.yo) return null
+  if (!API || !yo) return null
+  const pendientes = c?.pendientes ?? 0
   let icono = <Cloud className="h-5 w-5" />
-  let etiqueta = c.ultima ? `Sincronizado ${haceRato(c.ultima)}` : 'Sincronizar'
+  let etiqueta = c?.ultima ? `Sincronizado ${haceRato(c.ultima)}` : 'Sincronizar'
   if (e.trabajando) {
     icono = <RefreshCw className="h-5 w-5 animate-spin" />
     etiqueta = 'Sincronizando'
   } else if (e.problema) {
     icono = <CloudOff className={cx('h-5 w-5', e.problema === 'desconectado' && 'text-peligro')} />
-    etiqueta = e.problema === 'desconectado' ? 'Este dispositivo se desconectó' : c.pendientes ? `Sin conexión: ${cambios(c.pendientes)} sin subir` : 'Sin conexión'
-  } else if (c.pendientes > 0) {
+    etiqueta = e.problema === 'desconectado' ? 'Este dispositivo se desconectó' : pendientes ? `Sin conexión: ${cambios(pendientes)} sin subir` : 'Sin conexión'
+  } else if (pendientes > 0) {
     icono = <CloudUpload className="h-5 w-5 text-acento" />
-    etiqueta = `${cambios(c.pendientes)} sin subir: tocá para sincronizar`
+    etiqueta = `${cambios(pendientes)} sin subir: tocá para sincronizar`
   }
   return (
     <BotonIcono etiqueta={etiqueta} className="relative" onClick={() => void sincronizarConAviso()}>
       {icono}
-      {c.pendientes > 0 && !e.trabajando && (
+      {pendientes > 0 && !e.trabajando && (
         <span className="absolute right-1 top-1 min-w-4 rounded-full bg-acento-boton px-1 text-[10px] font-semibold leading-4 text-sobre-acento tabular-nums">
-          {c.pendientes > 99 ? '99+' : c.pendientes}
+          {pendientes > 99 ? '99+' : pendientes}
         </span>
       )}
     </BotonIcono>

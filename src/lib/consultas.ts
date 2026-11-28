@@ -95,6 +95,27 @@ export function resumenRutina(rutina: Rutina, registros: Registro[]): ResumenRut
   return { entrenamientos: orden.length, desde: orden[0], hasta: orden[orden.length - 1] }
 }
 
+/** La última fecha con algo anotado en los ejercicios de ese día. */
+export function ultimaFechaDelDia(dia: Dia, registros: Registro[]): string | undefined {
+  const ids = new Set(dia.ejercicios.map((e) => e.id))
+  let ultima: string | undefined
+  for (const r of registros) if (ids.has(r.ejercicioId) && (!ultima || r.fecha > ultima)) ultima = r.fecha
+  return ultima
+}
+
+/**
+ * Para ver una rutina anterior: el día y la fecha de la última vez que se anotó algo en ella.
+ * Sin nada anotado, el primer día (sin fecha); null si la rutina no tiene días.
+ */
+export function ultimaVezEnRutina(rutina: Rutina, registros: Registro[]): { diaId: string; fecha?: string } | null {
+  let elegida: { diaId: string; fecha?: string } | null = rutina.dias[0] ? { diaId: rutina.dias[0].id } : null
+  for (const d of rutina.dias) {
+    const fecha = ultimaFechaDelDia(d, registros)
+    if (fecha && (!elegida?.fecha || fecha > elegida.fecha)) elegida = { diaId: d.id, fecha }
+  }
+  return elegida
+}
+
 export interface HistorialEjercicio {
   clave: string
   nombre: string

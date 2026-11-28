@@ -7,6 +7,7 @@ import {
   contarCompletos,
   notaAnteriorA,
   recordAntesDe,
+  ultimaFechaDelDia,
   useAlumno,
   useRegistrosAlumno,
   type HistorialEjercicio,
@@ -101,7 +102,12 @@ export default function SesionPage() {
 
   function irAlDia(id: string) {
     if (!alumno || !rutina) return
-    const busqueda = params.toString()
+    let busqueda = params.toString()
+    // En una rutina anterior, cada día se abre en la última fecha que se hizo (la misma fecha
+    // casi siempre es de otro día y quedaría vacío).
+    const otro = rutina.activa ? undefined : rutina.dias.find((d) => d.id === id)
+    const ultima = otro ? ultimaFechaDelDia(otro, registros ?? []) : undefined
+    if (ultima) busqueda = ultima < hoyISO ? `fecha=${ultima}` : ''
     navigate(`${rutaSesion(alumno.id, rutina.id, id)}${busqueda ? `?${busqueda}` : ''}`, { replace: true })
   }
 

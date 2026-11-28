@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ChevronRight, ClipboardList, Pencil, Plus, Settings, Share2, TrendingUp } from 'lucide-react'
-import { diaQueLeToca, resumenRutina, ultimoRegistro, useAlumno, useRegistrosAlumno } from '../lib/consultas'
+import { diaQueLeToca, resumenRutina, ultimaVezEnRutina, ultimoRegistro, useAlumno, useRegistrosAlumno } from '../lib/consultas'
 import { useHoy } from '../lib/hooks'
-import { useSala } from '../lib/sala'
+import { rutaSesion, useSala } from '../lib/sala'
 import { borrarAlumno, modificarAlumno } from '../lib/datos'
 import { avisar, avisarError } from '../lib/aviso'
 import type { Alumno, Registro, Rutina } from '../lib/tipos'
@@ -197,28 +197,31 @@ export default function AlumnoPage() {
           <section className="mt-8">
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Historial de rutinas</h2>
             <ul className="divide-y divide-borde overflow-hidden rounded-2xl border border-borde bg-sup">
-              {anteriores.map((r) => (
-                <li key={r.id}>
-                  {esAlumno ? (
-                    <div className="flex items-center gap-3 px-4 py-3">
-                      <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{r.nombre}</p>
-                        <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
-                      </div>
+              {anteriores.map((r) => {
+                // El profe la abre para editarla o volver a usarla; el alumno, para ver lo que hizo.
+                const destino = esAlumno ? rutaHistorial(alumno.id, r, registros ?? [], hoyISO) : `/alumno/${alumno.id}/rutina/${r.id}`
+                const contenido = (
+                  <>
+                    <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{r.nombre}</p>
+                      <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
                     </div>
-                  ) : (
-                    <Link to={`/alumno/${alumno.id}/rutina/${r.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
-                      <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{r.nombre}</p>
-                        <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
-                      </div>
-                      <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
-                    </Link>
-                  )}
-                </li>
-              ))}
+                  </>
+                )
+                return (
+                  <li key={r.id}>
+                    {destino ? (
+                      <Link to={destino} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
+                        {contenido}
+                        <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
+                      </Link>
+                    ) : (
+                      <div className="flex items-center gap-3 px-4 py-3">{contenido}</div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </section>
         )}
@@ -236,6 +239,14 @@ export default function AlumnoPage() {
       />
     </>
   )
+}
+
+/** Una rutina anterior se abre en el día y la fecha de la última vez que se hizo. */
+function rutaHistorial(alumnoId: string, rutina: Rutina, registros: Registro[], hoyISO: string): string | null {
+  const vez = ultimaVezEnRutina(rutina, registros)
+  if (!vez) return null
+  const ruta = rutaSesion(alumnoId, rutina.id, vez.diaId)
+  return vez.fecha && vez.fecha < hoyISO ? `${ruta}?fecha=${vez.fecha}` : ruta
 }
 
 function textoHistorial(rutina: Rutina, registros: Registro[]): string {

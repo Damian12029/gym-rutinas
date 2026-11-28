@@ -14,7 +14,7 @@ import { esIOS, estaInstalada, instalar, usePuedeInstalar } from '../lib/instala
 import { claveEjercicio, diasEntre, haceCuanto, hoy } from '../lib/util'
 import { BarraInferior, Boton, Cargando, Encabezado, Hoja, Pagina, Vacio, claseInput } from '../componentes/ui'
 import { IndicadorSinc } from '../componentes/EnLinea'
-import { API, olvidarAvisoDesconectado, useConectado } from '../lib/sincronizacion'
+import { API, olvidarAvisoDesconectado, useConectado, useYo } from '../lib/sincronizacion'
 
 const DIAS_ENTRE_COPIAS = 7
 
@@ -26,6 +26,7 @@ export default function Inicio() {
   const [busqueda, setBusqueda] = useState('')
   const [nuevoAbierto, setNuevoAbierto] = useState(false)
   const conectado = useConectado()
+  const yo = useYo()
 
   // Si hay una versión nueva esperando, este es el momento seguro para cargarla.
   useEffect(() => {
@@ -39,7 +40,7 @@ export default function Inicio() {
   }, [alumnos, busqueda])
 
   // El alumno no tiene lista: su inicio es su propia ficha.
-  if (conectado?.yo?.rol === 'alumno' && conectado.yo.alumnoId) return <Navigate to={`/alumno/${conectado.yo.alumnoId}`} replace />
+  if (yo?.rol === 'alumno' && yo.alumnoId) return <Navigate to={`/alumno/${yo.alumnoId}`} replace />
   if (!alumnos || !filtrados) return <Cargando />
 
   return (
@@ -61,7 +62,7 @@ export default function Inicio() {
       />
       <Pagina conBarraInferior>
         <SugerenciaInstalar hayAlumnos={alumnos.length > 0} />
-        {conectado?.desconectado && !conectado.yo && (
+        {conectado?.desconectado && !yo && (
           <div className="mb-4 rounded-2xl border border-peligro/30 bg-peligro-suave px-4 py-3 text-sm">
             <p className="font-semibold text-peligro">Este dispositivo se desconectó</p>
             <p className="mt-1 text-texto-2">
@@ -80,7 +81,7 @@ export default function Inicio() {
           </div>
         )}
         {/* Conectado, la copia está en línea: no hace falta insistir con la de archivo. */}
-        {!conectado?.yo && <AvisoCopia />}
+        {yo === null && <AvisoCopia />}
 
         {alumnos.length === 0 ? (
           <>
@@ -89,7 +90,7 @@ export default function Inicio() {
                 <Plus className="h-5 w-5" /> Agregar alumno
               </Boton>
             </Vacio>
-            {API && !conectado?.yo && (
+            {API && yo === null && (
               <Link to="/vincular" className="mt-3 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
                 ¿Te pasaron un link o un código? Conectate
               </Link>

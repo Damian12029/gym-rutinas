@@ -10,15 +10,19 @@ import { buscarActualizacion } from '../lib/actualizacion'
 import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
 import { Boton, Confirmar, Encabezado, Pagina } from '../componentes/ui'
 import { EnLineaAjustes } from '../componentes/EnLinea'
-import { API, useConectado, useDiagnostico } from '../lib/sincronizacion'
+import { API, useDiagnostico, useYo } from '../lib/sincronizacion'
+import { estadoVentanas, type EstadoVentanas } from '../lib/ventanas'
 
 /**
- * Qué está haciendo la sincronización en este teléfono y cuánto tarda la base en responder.
- * No depende de consultas vivas: se ve aunque la base esté ocupada.
+ * Qué está haciendo la sincronización en este teléfono, cuántas ventanas de la app hay
+ * abiertas y cuánto tarda la base en responder. No depende de consultas vivas: se ve aunque
+ * la base esté trabada.
  */
 function DiagnosticoSinc() {
   const d = useDiagnostico()
   const [lectura, setLectura] = useState<number | null>(null)
+  const [esperando, setEsperando] = useState(0)
+  const [ventanas, setVentanas] = useState<EstadoVentanas | null>(null)
   useEffect(() => {
     let vigente = true
     const inicio = performance.now()
@@ -26,8 +30,18 @@ function DiagnosticoSinc() {
       () => vigente && setLectura(Math.round(performance.now() - inicio)),
       () => vigente && setLectura(-1),
     )
+    const mirar = () => {
+      setEsperando(Math.round((performance.now() - inicio) / 1000))
+      estadoVentanas().then(
+        (v) => vigente && setVentanas(v),
+        () => {},
+      )
+    }
+    mirar()
+    const cada = setInterval(mirar, 2_000)
     return () => {
       vigente = false
+      clearInterval(cada)
     }
   }, [])
   const motivos = Object.entries(d.motivos)
@@ -35,8 +49,10 @@ function DiagnosticoSinc() {
     .join(' · ')
   return (
     <p className="mt-3 break-words text-xs text-texto-3">
-      Diagnóstico: leer la base {lectura === null ? 'esperando…' : lectura < 0 ? 'falló' : `${lectura} ms`} · {d.vueltas} viajes desde que se abrió la app (bajaron{' '}
-      {d.bajadas}, subieron {d.subidas})
+      Diagnóstico:{' '}
+      {ventanas && `ventanas abiertas ${ventanas.abiertas}${ventanas.activa ? '' : ' (esta en pausa)'}${ventanas.sincronizando ? ', sincronizando' : ''} · `}
+      leer la base {lectura === null ? `esperando ${esperando} s` : lectura < 0 ? 'falló' : `${lectura} ms`} · {d.vueltas} viajes desde que se abrió
+      la app (bajaron {d.bajadas}, subieron {d.subidas})
       {d.ultima &&
         ` · último a las ${new Date(d.ultima.cuando).toLocaleTimeString('es-AR')}, tardó ${d.ultima.ms} ms, bajó ${d.ultima.bajo}${d.ultima.mas ? ' y faltaba más' : ''}`}
       {motivos && ` · disparos: ${motivos}`}
@@ -54,10 +70,12 @@ function Seccion({ titulo, children }: { titulo: string; children: ReactNode }) 
 }
 
 export default function Ajustes() {
-  const estado = useLiveQuery(async () => {
-    const [alumnos, registros, ultimaCopia] = await Promise.all([db.alumnos.count(), db.registros.count(), leerMeta(META_ULTIMA_COPIA)])
-    return { alumnos, registros, ultimaCopia }
+  // Aparte: las cantidades no esperan por `meta`, que es la que usa la sincronización.
+  const cantidades = useLiveQuery(async () => {
+    const [alumnos, registros] = await Promise.all([db.alumnos.count(), db.registros.count()])
+    return { alumnos, registros }
   })
+  const ultimaCopia = useLiveQuery(() => leerMeta(META_ULTIMA_COPIA))
   // persisted() no es de la base: se pregunta aparte, así las cantidades no esperan por él.
   const [persistenteAlAbrir, setPersistenteAlAbrir] = useState<boolean | null>(null)
   useEffect(() => {
@@ -72,8 +90,7 @@ export default function Ajustes() {
     }
   }, [])
   const puedeInstalar = usePuedeInstalar()
-  const conectado = useConectado()
-  const yo = conectado?.yo
+  const yo = useYo()
   const archivo = useRef<HTMLInputElement>(null)
   const [aRestaurar, setARestaurar] = useState<Copia | null>(null)
   const [trabajando, setTrabajando] = useState(false)
@@ -156,7 +173,7 @@ export default function Ajustes() {
           </p>
           <p className="mt-3 text-sm">
             Última copia:{' '}
-            <span className="font-semibold">{estado?.ultimaCopia ? `${fechaLarga(estado.ultimaCopia)} (${haceCuanto(estado.ultimaCopia)})` : 'nunca'}</span>
+            <span className="font-semibold">{ultimaCopia ? `${fechaLarga(ultimaCopia)} (${haceCuanto(ultimaCopia)})` : 'nunca'}</span>
           </p>
           <div className="mt-4 grid gap-2">
             {puedeCompartir && (
@@ -216,9 +233,9 @@ export default function Ajustes() {
         <Seccion titulo="Datos">
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
             <dt className="text-texto-2">Alumnos</dt>
-            <dd className="text-right font-semibold tabular-nums">{estado?.alumnos ?? '–'}</dd>
+            <dd className="text-right font-semibold tabular-nums">{cantidades?.alumnos ?? '–'}</dd>
             <dt className="text-texto-2">Ejercicios anotados</dt>
-            <dd className="text-right font-semibold tabular-nums">{estado?.registros ?? '–'}</dd>
+            <dd className="text-right font-semibold tabular-nums">{cantidades?.registros ?? '–'}</dd>
             <dt className="text-texto-2">Protegidos de borrado automático</dt>
             <dd className="text-right font-semibold">{sabePersistente ? (persistente ? 'Sí' : 'No') : '–'}</dd>
           </dl>

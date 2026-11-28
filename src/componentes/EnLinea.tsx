@@ -16,7 +16,6 @@ import {
   useConectado,
   useEstadoSincronizacion,
   useYo,
-  type Conectado,
 } from '../lib/sincronizacion'
 import { fechaCorta, fechaLarga, fechaISO } from '../lib/util'
 import { Boton, BotonIcono, Confirmar, Hoja, cx, useIrA } from './ui'
@@ -166,18 +165,20 @@ export function HojaCodigo({
   )
 }
 
-function textoEstado(c: Conectado, trabajando: boolean, problema: string | null, mensaje: string): string {
+/** `ultima` undefined: la base todavía no respondió. */
+function textoEstado(pendientes: number, ultima: number | null | undefined, trabajando: boolean, problema: string | null, mensaje: string): string {
   if (trabajando) return 'Sincronizando...'
   if (problema === 'desconectado') return 'Este dispositivo se desconectó. Para volver, entrá con un código nuevo.'
-  if (problema === 'sin-conexion') return c.pendientes ? `Sin conexión: ${cambios(c.pendientes)} esperan para subir.` : 'Sin conexión. Se sincroniza cuando vuelva.'
+  if (problema === 'sin-conexion') return pendientes ? `Sin conexión: ${cambios(pendientes)} esperan para subir.` : 'Sin conexión. Se sincroniza cuando vuelva.'
   if (problema === 'error') return `No se pudo sincronizar: ${mensaje}`
-  if (c.pendientes) return `${cambios(c.pendientes)} sin subir.`
-  if (c.ultima) return `Todo sincronizado ${haceRato(c.ultima)}.`
-  return 'Todavía no se sincronizó.'
+  if (pendientes) return `${cambios(pendientes)} sin subir.`
+  if (ultima) return `Todo sincronizado ${haceRato(ultima)}.`
+  return ultima === undefined ? '' : 'Todavía no se sincronizó.'
 }
 
-/** Sección "En línea" de Ajustes. */
+/** Sección "En línea" de Ajustes. Quién es se sabe al instante; los números, cuando responde la base. */
 export function EnLineaAjustes() {
+  const yo = useYo()
   const c = useConectado()
   const e = useEstadoSincronizacion()
   const irA = useIrA()
@@ -185,9 +186,9 @@ export function EnLineaAjustes() {
   const [invitacion, setInvitacion] = useState<RespuestaInvitacion | null>(null)
   const [saliendo, setSaliendo] = useState(false)
 
-  if (!c) return null
+  if (yo === undefined) return null
 
-  if (!c.yo) {
+  if (!yo) {
     return (
       <>
         <p className="text-sm text-texto-2">
@@ -200,7 +201,8 @@ export function EnLineaAjustes() {
     )
   }
 
-  const esProfe = c.yo.rol === 'profe'
+  const esProfe = yo.rol === 'profe'
+  const pendientes = c?.pendientes ?? 0
 
   async function abrirCodigo() {
     setInvitacion(null)
@@ -215,8 +217,10 @@ export function EnLineaAjustes() {
 
   return (
     <>
-      <p className="font-semibold">{esProfe ? 'Conectado como profe' : `Conectado como ${c.yo.nombre}`}</p>
-      <p className={cx('mt-1 text-sm', e.problema ? 'text-peligro' : 'text-texto-2')}>{textoEstado(c, e.trabajando, e.problema, e.mensaje)}</p>
+      <p className="font-semibold">{esProfe ? 'Conectado como profe' : `Conectado como ${yo.nombre}`}</p>
+      <p className={cx('mt-1 min-h-5 text-sm', e.problema ? 'text-peligro' : 'text-texto-2')}>
+        {textoEstado(pendientes, c?.ultima, e.trabajando, e.problema, e.mensaje)}
+      </p>
       <Boton className="mt-4 w-full" cargando={e.trabajando} onClick={() => void sincronizarConAviso()}>
         {!e.trabajando && <RefreshCw className="h-5 w-5" />} Sincronizar ahora
       </Boton>
@@ -230,9 +234,9 @@ export function EnLineaAjustes() {
                 key={v}
                 type="button"
                 role="radio"
-                aria-checked={c.conDatos === v}
+                aria-checked={c?.conDatos === v}
                 onClick={() => void elegirConDatos(v)}
-                className={cx('h-10 rounded-lg text-sm font-semibold', c.conDatos === v ? 'bg-sup text-texto shadow-sm' : 'text-texto-2')}
+                className={cx('h-10 rounded-lg text-sm font-semibold', c?.conDatos === v ? 'bg-sup text-texto shadow-sm' : 'text-texto-2')}
               >
                 {v === 'auto' ? 'Automática' : 'Manual'}
               </button>
@@ -247,7 +251,7 @@ export function EnLineaAjustes() {
       )}
 
       <p className="mt-4 text-sm text-texto-2">
-        Datos usados este mes: <span className="font-semibold tabular-nums text-texto">{formatoBytes(c.consumo)}</span>
+        Datos usados este mes: <span className="font-semibold tabular-nums text-texto">{c ? formatoBytes(c.consumo) : '–'}</span>
         <span className="text-texto-3"> (aprox.)</span>
       </p>
 
@@ -284,8 +288,8 @@ export function EnLineaAjustes() {
         titulo="¿Desconectar este dispositivo?"
         texto={
           esProfe
-            ? c.pendientes
-              ? `Hay ${cambios(c.pendientes)} sin subir que van a quedar solo acá. Lo demás sigue en línea y en este dispositivo.`
+            ? pendientes
+              ? `Hay ${cambios(pendientes)} sin subir que van a quedar solo acá. Lo demás sigue en línea y en este dispositivo.`
               : 'Deja de sincronizar. Lo cargado sigue en línea y en este dispositivo.'
             : 'Se borra tu rutina de este dispositivo. La seguís teniendo en línea: para volver, abrí de nuevo el link de tu profe.'
         }

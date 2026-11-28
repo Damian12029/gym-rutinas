@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Monitor, Smartphone, Tablet } from 'lucide-react'
 import { avisar } from '../lib/aviso'
 import type { DispositivoConectado } from '../lib/protocolo'
-import { desconectar, desconectarDispositivo, listarDispositivos, mensajeDeError, useConectado } from '../lib/sincronizacion'
+import { desconectar, desconectarDispositivo, listarDispositivos, mensajeDeError, useYo } from '../lib/sincronizacion'
 import { fechaCorta, fechaISO, haceCuanto } from '../lib/util'
 import { Boton, Cargando, Confirmar, Encabezado, Pagina, Vacio, useIrA } from '../componentes/ui'
 
@@ -32,12 +32,12 @@ function agrupar(lista: DispositivoConectado[], esProfe: boolean): Grupo[] {
 
 /** Para cortar un teléfono perdido: deja de ver y de anotar, y borra lo que tenía guardado. */
 export default function Dispositivos() {
-  const conectado = useConectado()
+  const yo = useYo()
   const irA = useIrA()
   const [lista, setLista] = useState<DispositivoConectado[] | null>(null)
   const [error, setError] = useState('')
   const [aCortar, setACortar] = useState<DispositivoConectado | null>(null)
-  const esProfe = conectado?.yo?.rol === 'profe'
+  const esProfe = yo?.rol === 'profe'
 
   // Cada vez que cambia, se vuelve a pedir la lista (al entrar, al reintentar y después de desconectar).
   const [vuelta, setVuelta] = useState(0)

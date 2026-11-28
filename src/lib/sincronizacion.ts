@@ -17,6 +17,7 @@ import {
   type Yo,
 } from './protocolo'
 import { hoy, uid } from './util'
+import { CANDADO_SINCRONIZAR, ventanaInactiva } from './ventanas'
 
 // La app sigue guardando todo en el dispositivo y anda sin internet. Cada cambio queda en
 // `pendientes`; al sincronizar se sube eso y se baja solo lo que cambió desde la última vez.
@@ -48,6 +49,11 @@ const MINIMO_AL_VOLVER = 60_000
 const TROZO = 40
 /** Después de anotar, espera un poco: varias series seguidas viajan juntas. */
 const ESPERA_TRAS_CAMBIO = 4_000
+/**
+ * Si otra ventana tiene el candado de sincronizar hace este rato, quedó congelada en segundo
+ * plano: se lo saca. Los candados no vencen solos y esta no sincronizaría nunca más.
+ */
+const PLAZO_CANDADO = 15_000
 /** Cabeceras y cifrado de cada pedido, aproximado, para la cuenta de datos usados. */
 const BYTES_POR_PEDIDO = 900
 
@@ -126,7 +132,7 @@ async function enviar<T>(ruta: string, cuerpo: object): Promise<T> {
   }
   const recibido = await respuesta.text()
   consumoSinAnotar += new Blob([texto]).size + new Blob([recibido]).size + BYTES_POR_PEDIDO
-  if (!enCurso) void anotarConsumo()
+  if (!enCurso) void anotarConsumo().catch(() => {})
   let datos: unknown
   try {
     datos = JSON.parse(recibido)
@@ -202,7 +208,7 @@ export async function conectar(codigo: string): Promise<Yo> {
     await escribirMeta(META_DESDE, '0')
     await db.meta.bulkDelete([META_ULTIMA, META_DESCONECTADO])
   })
-  guardarYoLocal(r.yo)
+  ponerYo(r.yo)
   cambiarEstado({ problema: null, mensaje: '' })
   void sincronizarAhora({ aMano: true }).catch(() => {})
   return r.yo
@@ -219,7 +225,7 @@ export async function desconectar(): Promise<void> {
     await db.pendientes.clear()
     if (yo?.rol === 'alumno') await Promise.all([db.alumnos.clear(), db.registros.clear(), db.sala.clear()])
   })
-  guardarYoLocal(null)
+  ponerYo(null)
   cambiarEstado({ problema: null, mensaje: '' })
 }
 
@@ -234,7 +240,7 @@ async function olvidarEsteDispositivo(): Promise<void> {
     await db.meta.bulkDelete([META_TOKEN, META_YO, META_DESDE, META_ULTIMA])
     await escribirMeta(META_DESCONECTADO, JSON.stringify({ cuando: Date.now(), rol: yo?.rol ?? 'profe' }))
   })
-  guardarYoLocal(null)
+  ponerYo(null)
 }
 
 export async function olvidarAvisoDesconectado(): Promise<void> {
@@ -399,8 +405,10 @@ async function aplicarRegistros(filas: FilaRegistro[]): Promise<void> {
   for (let i = 0; i < pendientesQueCambian.length; i += TROZO) await db.pendientes.bulkPut(pendientesQueCambian.slice(i, i + TROZO))
 }
 
-async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): Promise<void> {
-  await db.transaction('rw', [db.alumnos, db.registros, db.pendientes, db.sala, db.meta], async () => {
+/** False si se desconectó mientras viajaba el pedido: lo que bajó no se guarda. */
+async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): Promise<boolean> {
+  return db.transaction('rw', [db.alumnos, db.registros, db.pendientes, db.sala, db.meta], async () => {
+    if (!(await leerMeta(META_TOKEN))) return false
     // Lo que se subió y no se volvió a tocar mientras viajaba ya no está pendiente.
     const actuales = await db.pendientes.bulkGet(lote.map((p) => p.clave))
     const subidos = lote.filter((p, i) => actuales[i]?.marca === p.marca).map((p) => p.clave)
@@ -410,7 +418,8 @@ async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): P
     await escribirMeta(META_DESDE, String(res.hasta))
     // Casi nunca cambia: se escribe solo si cambió (ver `consumoSinAnotar`).
     const yo = JSON.stringify(res.yo)
-    if ((await leerMeta(META_YO)) !== yo) await escribirMeta(META_YO, yo)
+    if (JSON.stringify(yoActual) !== yo) await escribirMeta(META_YO, yo)
+    return true
   })
 }
 
@@ -418,12 +427,15 @@ async function ciclo(): Promise<void> {
   const token = await leerMeta(META_TOKEN)
   if (!token) return
   for (let vuelta = 0; vuelta < 30; vuelta++) {
+    // Otra ventana pasó a estar en uso: sigue ella.
+    if (ventanaInactiva()) return
     const inicio = performance.now()
     const desde = Number(await leerMeta(META_DESDE)) || 0
     const lote = await db.pendientes.limit(LOTE).toArray()
     const { alumnos, registros } = await armarEnvio(lote)
     const res = await enviar<RespuestaSincronizar>('/sincronizar', { token, desde, alumnos, registros })
-    await aplicarRespuesta(res, lote)
+    if (!(await aplicarRespuesta(res, lote))) return
+    ponerYo(res.yo)
     anotarVuelta({
       ms: Math.round(performance.now() - inicio),
       subio: alumnos.length + registros.length,
@@ -569,14 +581,34 @@ export function sincronizarAhora(opciones: { aMano?: boolean; motivo?: string } 
       }
     } finally {
       enCurso = null
-      void anotarConsumo()
+      void anotarConsumo().catch(() => {})
     }
   })()
   return enCurso
 }
 
+async function conCandado(fn: () => Promise<void>): Promise<void> {
+  if (!navigator.locks) return fn()
+  const control = new AbortController()
+  const plazo = setTimeout(() => control.abort(), PLAZO_CANDADO)
+  let concedido = false
+  try {
+    await navigator.locks.request(CANDADO_SINCRONIZAR, { signal: control.signal }, () => {
+      concedido = true
+      clearTimeout(plazo)
+      return fn()
+    })
+  } catch (e) {
+    if (concedido || !control.signal.aborted) throw e
+    anotarMotivo('candado trabado')
+    await navigator.locks.request(CANDADO_SINCRONIZAR, { steal: true }, fn)
+  } finally {
+    clearTimeout(plazo)
+  }
+}
+
 async function unaVez(aMano: boolean): Promise<void> {
-  if (!API || !(await leerMeta(META_TOKEN))) return
+  if (!API || ventanaInactiva() || !(await leerMeta(META_TOKEN))) return
   if (!aMano && !(await puedeSola())) return
   if (!navigator.onLine) {
     cambiarEstado({ problema: 'sin-conexion', mensaje: '' })
@@ -585,9 +617,7 @@ async function unaVez(aMano: boolean): Promise<void> {
   }
   cambiarEstado({ trabajando: true })
   try {
-    // Dos pestañas abiertas no sincronizan a la vez.
-    if (navigator.locks) await navigator.locks.request('gym-rutinas-sincronizar', ciclo)
-    else await ciclo()
+    await conCandado(ciclo)
     cambiarEstado({ problema: null, mensaje: '' })
   } catch (e) {
     if (e instanceof SinConexion) cambiarEstado({ problema: 'sin-conexion', mensaje: '' })
@@ -611,6 +641,11 @@ async function siHaceRato(motivo: string): Promise<void> {
 /** Se llama una vez al abrir la app. */
 export function iniciarSincronizacion(): void {
   if (!API) return
+  leerYoDeLaBase()
+  // Otra ventana conectó o desconectó este dispositivo.
+  window.addEventListener('storage', (e) => {
+    if (e.key === CLAVE_YO_LOCAL) avisarYo(yoGuardadoLocal())
+  })
   const intentar = (motivo: string) => void siHaceRato(motivo).catch(() => {})
   intentar('al abrir')
   document.addEventListener('visibilitychange', () => {
@@ -640,8 +675,8 @@ export function iniciarSincronizacion(): void {
 
 // ---------- Para las pantallas ----------
 
+/** Lo que muestra el estado de la sincronización. Quién es este dispositivo está en `useYo`. */
 export interface Conectado {
-  yo: Yo | null
   ultima: number | null
   pendientes: number
   conDatos: ConDatos
@@ -653,9 +688,7 @@ export interface Conectado {
 
 export function useConectado(): Conectado | undefined {
   return useLiveQuery(async () => {
-    const [token, yo, ultima, pendientes, conDatos, consumo, desconectado] = await Promise.all([
-      leerMeta(META_TOKEN),
-      leerYo(),
+    const [ultima, pendientes, conDatos, consumo, desconectado] = await Promise.all([
       leerMeta(META_ULTIMA),
       db.pendientes.count(),
       leerMeta(META_CON_DATOS),
@@ -676,7 +709,6 @@ export function useConectado(): Conectado | undefined {
       // Dato roto: sin aviso.
     }
     return {
-      yo: token ? yo : null,
       ultima: ultima ? Number(ultima) : null,
       pendientes,
       conDatos: conDatos === 'manual' ? 'manual' : 'auto',
@@ -686,8 +718,10 @@ export function useConectado(): Conectado | undefined {
   })
 }
 
-// Quién es este dispositivo también queda en localStorage, que se lee al instante: la pantalla
-// no espera a la base (si está ocupada, el botón "Mandarle la app" tardaba minutos).
+// ---------- Quién es este dispositivo ----------
+// En memoria y en localStorage: las pantallas lo tienen al instante, sin esperar a la base
+// (si estaba ocupada, el botón "Mandarle la app" y la nube tardaban minutos en aparecer).
+
 const CLAVE_YO_LOCAL = 'gym-rutinas.yo'
 
 function yoGuardadoLocal(): Yo | null | undefined {
@@ -703,21 +737,41 @@ function guardarYoLocal(yo: Yo | null): void {
   try {
     localStorage.setItem(CLAVE_YO_LOCAL, JSON.stringify(yo))
   } catch {
-    // Sin localStorage queda solo la consulta a la base.
+    // Sin localStorage queda en memoria hasta que se cierre la app.
   }
 }
 
-/** Quién es este dispositivo (null: no está conectado). Primero lo guardado al instante; después, la base. */
+/** undefined: todavía no se sabe (la primera vez con esta versión, hasta que responde la base). */
+let yoActual: Yo | null | undefined = API ? yoGuardadoLocal() : null
+const oyentesYo = new Set<() => void>()
+
+function avisarYo(yo: Yo | null | undefined): void {
+  if (JSON.stringify(yo) === JSON.stringify(yoActual)) return
+  yoActual = yo
+  oyentesYo.forEach((f) => f())
+}
+
+function ponerYo(yo: Yo | null): void {
+  guardarYoLocal(yo)
+  avisarYo(yo)
+}
+
+/** Lo que dice la base manda: se lee una vez al abrir la app, sin consulta viva. */
+function leerYoDeLaBase(): void {
+  Promise.all([leerMeta(META_TOKEN), leerYo()]).then(
+    ([token, yo]) => ponerYo(token ? yo : null),
+    () => {},
+  )
+}
+
+/** Quién es este dispositivo (null: no está conectado). */
 export function useYo(): Yo | null | undefined {
-  return useLiveQuery(
-    async () => {
-      const [token, yo] = await Promise.all([leerMeta(META_TOKEN), leerYo()])
-      const actual = token ? yo : null
-      guardarYoLocal(actual)
-      return actual
+  return useSyncExternalStore(
+    (f) => {
+      oyentesYo.add(f)
+      return () => oyentesYo.delete(f)
     },
-    [],
-    yoGuardadoLocal(),
+    () => yoActual,
   )
 }
 

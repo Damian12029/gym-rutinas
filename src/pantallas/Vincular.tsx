@@ -6,14 +6,14 @@ import { db } from '../lib/db'
 import { avisar } from '../lib/aviso'
 import { esIOS, estaInstalada } from '../lib/instalar'
 import { LARGO_CODIGO, formatearCodigo, normalizarCodigo, type Yo } from '../lib/protocolo'
-import { API, conectar, mensajeDeError, useConectado, verCodigo } from '../lib/sincronizacion'
+import { API, conectar, mensajeDeError, useYo, verCodigo } from '../lib/sincronizacion'
 import { Boton, Campo, Encabezado, Pagina, Vacio, claseInput, useIrA } from '../componentes/ui'
 
 /** Entrar con el link que mandó el profe (o el de otro dispositivo propio), o escribiendo el código. */
 export default function Vincular() {
   const { codigo: delLink } = useParams()
   const irA = useIrA()
-  const conectado = useConectado()
+  const yaConectado = useYo()
   const alumnosAca = useLiveQuery(() => db.alumnos.count())
   const [texto, setTexto] = useState(delLink ? formatearCodigo(delLink) : '')
   const [vista, setVista] = useState<{ codigo: string; yo: Yo } | null>(null)
@@ -65,7 +65,6 @@ export default function Vincular() {
   }
 
   const enSafariDeIphone = esIOS() && !estaInstalada()
-  const yaConectado = conectado?.yo
 
   return (
     <>

@@ -10,6 +10,7 @@ import type { Alumno, Registro, Rutina } from '../lib/tipos'
 import { fechaCorta, haceCuanto } from '../lib/util'
 import { Boton, BotonIcono, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useVolver } from '../componentes/ui'
 import { HojaCodigo, IndicadorSinc } from '../componentes/EnLinea'
+import { SugerenciaInstalar } from '../componentes/SugerenciaInstalar'
 import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion, useYo } from '../lib/sincronizacion'
 import type { RespuestaInvitacion } from '../lib/protocolo'
 
@@ -86,6 +87,8 @@ export default function AlumnoPage() {
         }
       />
       <Pagina>
+        {/* Al alumno la app lo trae directo acá: el aviso de Inicio no lo vería nunca. */}
+        {esAlumno && <SugerenciaInstalar />}
         {alumno.notas && <p className="mb-4 whitespace-pre-line rounded-2xl bg-sup-2 px-4 py-3 text-sm text-texto-2">{alumno.notas}</p>}
 
         {activa ? (

@@ -17,6 +17,7 @@ import {
   type Yo,
 } from './protocolo'
 import { hoy, uid } from './util'
+import { olvidarCodigoParaInstalar } from './manifiesto'
 import { CANDADO_SINCRONIZAR, ventanaInactiva } from './ventanas'
 
 // La app sigue guardando todo en el dispositivo y anda sin internet. Cada cambio queda en
@@ -226,6 +227,7 @@ export async function desconectar(): Promise<void> {
     if (yo?.rol === 'alumno') await Promise.all([db.alumnos.clear(), db.registros.clear(), db.sala.clear()])
   })
   ponerYo(null)
+  olvidarCodigoParaInstalar()
   cambiarEstado({ problema: null, mensaje: '' })
 }
 
@@ -241,6 +243,7 @@ async function olvidarEsteDispositivo(): Promise<void> {
     await escribirMeta(META_DESCONECTADO, JSON.stringify({ cuando: Date.now(), rol: yo?.rol ?? 'profe' }))
   })
   ponerYo(null)
+  olvidarCodigoParaInstalar()
 }
 
 export async function olvidarAvisoDesconectado(): Promise<void> {

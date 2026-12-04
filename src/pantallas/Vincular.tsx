@@ -1,16 +1,28 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Navigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { LogIn } from 'lucide-react'
 import { db } from '../lib/db'
 import { avisar } from '../lib/aviso'
 import { esIOS, estaInstalada } from '../lib/instalar'
+import { codigoDelIcono, recordarCodigoParaInstalar } from '../lib/manifiesto'
 import { LARGO_CODIGO, formatearCodigo, normalizarCodigo, type Yo } from '../lib/protocolo'
 import { API, conectar, mensajeDeError, useYo, verCodigo } from '../lib/sincronizacion'
 import { Boton, Campo, Encabezado, Pagina, Vacio, claseInput, useIrA } from '../componentes/ui'
 
-/** Entrar con el link que mandó el profe (o el de otro dispositivo propio), o escribiendo el código. */
+/**
+ * En iPhone, la app agregada a inicio abre siempre en el link con que se instaló (ver
+ * manifiesto.ts): si ya entró, va directo a lo suyo.
+ */
 export default function Vincular() {
+  const { codigo } = useParams()
+  const yo = useYo()
+  if (codigo && yo && esIOS() && estaInstalada()) return <Navigate to="/" replace />
+  return <PantallaVincular />
+}
+
+/** Entrar con el link que mandó el profe (o el de otro dispositivo propio), o escribiendo el código. */
+function PantallaVincular() {
   const { codigo: delLink } = useParams()
   const irA = useIrA()
   const yaConectado = useYo()
@@ -55,6 +67,7 @@ export default function Vincular() {
     setEntrando(true)
     try {
       const yo = await conectar(vista.codigo)
+      recordarCodigoParaInstalar(vista.codigo)
       avisar(yo.rol === 'profe' ? 'Listo: conectado como profe' : `Listo, ${yo.nombre}: ya tenés tu rutina`)
       irA('/')
     } catch (e) {
@@ -98,8 +111,16 @@ export default function Vincular() {
             )}
             {enSafariDeIphone && (
               <p className="mt-3 rounded-xl bg-acento-suave px-3 py-2 text-sm text-texto">
-                Para tenerla como app en el iPhone: tocá <span className="font-semibold">Compartir</span> y{' '}
-                <span className="font-semibold">Agregar a inicio</span>. Al abrirla desde el ícono, en Ajustes → Conectar escribí este código:{' '}
+                Para tenerla como app en el iPhone: tocá <span className="font-semibold">Compartir</span> (si no lo ves, está en el menú{' '}
+                <span className="font-semibold">···</span>) y <span className="font-semibold">Agregar a inicio</span>.{' '}
+                {codigoDelIcono() === vista.codigo ? (
+                  <>
+                    Abrila desde el ícono y tocá <span className="font-semibold">Entrar</span>. Si abre vacía, tocá «¿Te pasaron un link o un código?» y
+                    escribí{' '}
+                  </>
+                ) : (
+                  'Al abrirla desde el ícono, tocá «¿Te pasaron un link o un código?» y escribí '
+                )}
                 <span className="font-mono font-semibold">{formatearCodigo(vista.codigo)}</span>
               </p>
             )}

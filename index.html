@@ -14,6 +14,40 @@
     <link rel="icon" href="./favicon.ico" sizes="48x48" />
     <link rel="icon" href="./logo.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./apple-touch-icon-180x180.png" />
+    <script>
+      // iPhone: la app agregada a inicio guarda sus datos aparte de Safari y arranca vacía. En
+      // Safari, con el código del link (o el de la última vez que se entró acá), el manifiesto abre
+      // en #/vincular/<código>: desde el ícono alcanza con "Entrar". Va acá y no en la app porque
+      // Safari lee el manifiesto una sola vez, apenas aparece en la página, y este tiene que ser el
+      // primero. Ver src/lib/manifiesto.ts.
+      ;(function () {
+        try {
+          var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+          if (!ios || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) return
+          var delLink = /^#\/vincular\/([^/?#]+)/.exec(location.hash)
+          var codigo = ((delLink && delLink[1]) || localStorage.getItem('gym-rutinas.instalar-con') || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+          if (codigo.length !== 10) return
+          var m = __MANIFIESTO__
+          // Armado en memoria no tiene carpeta propia: todas las direcciones van completas.
+          var completa = function (url) {
+            return new URL(url, location.href).href
+          }
+          m.id = completa(m.id || m.start_url || './')
+          m.start_url = location.href.split('#')[0] + '#/vincular/' + codigo
+          m.scope = completa(m.scope || './')
+          m.icons = (m.icons || []).map(function (i) {
+            return Object.assign({}, i, { src: completa(i.src) })
+          })
+          var link = document.createElement('link')
+          link.rel = 'manifest'
+          link.href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }))
+          link.setAttribute('data-codigo', codigo)
+          document.head.appendChild(link)
+        } catch (e) {
+          // Sin esto, la app instalada abre en el inicio, como antes.
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

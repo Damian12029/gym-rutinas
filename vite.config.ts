@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig } from 'vite'
-import { VitePWA } from 'vite-plugin-pwa'
+import { defineConfig, type Plugin } from 'vite'
+import { VitePWA, type ManifestOptions } from 'vite-plugin-pwa'
 import { execSync } from 'node:child_process'
 
 // Versión visible en Ajustes: commit y fecha del build, para saber qué tiene cada teléfono.
@@ -16,6 +16,36 @@ function version(): string {
   return `${commit} · ${fecha}`
 }
 
+const MANIFIESTO = {
+  name: 'Rutinas del gimnasio',
+  short_name: 'Rutinas',
+  description: 'Rutinas y progreso de los alumnos',
+  lang: 'es-AR',
+  start_url: './',
+  scope: './',
+  display: 'standalone',
+  orientation: 'portrait',
+  background_color: '#f4f4f1',
+  theme_color: '#ffffff',
+  icons: [
+    { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
+    { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+    { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+} satisfies Partial<ManifestOptions>
+
+/**
+ * El script del principio de index.html arma con esto, en Safari de iPhone, el manifiesto que
+ * entra con el código del link (ver src/lib/manifiesto.ts).
+ */
+function manifiestoEnIndex(): Plugin {
+  return {
+    name: 'manifiesto-en-index',
+    transformIndexHtml: (html) => html.replace('__MANIFIESTO__', JSON.stringify(MANIFIESTO)),
+  }
+}
+
 export default defineConfig({
   // Rutas relativas: se puede servir desde la raíz de un dominio o desde una subcarpeta.
   base: './',
@@ -25,27 +55,11 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    manifiestoEnIndex(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.ico', 'logo.svg', 'apple-touch-icon-180x180.png'],
-      manifest: {
-        name: 'Rutinas del gimnasio',
-        short_name: 'Rutinas',
-        description: 'Rutinas y progreso de los alumnos',
-        lang: 'es-AR',
-        start_url: './',
-        scope: './',
-        display: 'standalone',
-        orientation: 'portrait',
-        background_color: '#f4f4f1',
-        theme_color: '#ffffff',
-        icons: [
-          { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
-          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        ],
-      },
+      manifest: MANIFIESTO,
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
         cleanupOutdatedCaches: true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resumenRutina, ultimaFechaDelDia, ultimaVezEnRutina } from './consultas'
+import { agruparPorEjercicio, anteriorA, historiaDelEjercicio, recordAntesDe, resumenRutina, ultimaFechaDelDia, ultimaVezEnRutina } from './consultas'
 import type { Registro, Rutina } from './tipos'
 
 const ej = (id: string) => ({ id, nombre: id, series: 3, reps: '12', descanso: '', indicaciones: '' })
@@ -76,5 +76,48 @@ describe('ultimaFechaDelDia', () => {
   })
   it('sin nada anotado en ese día', () => {
     expect(ultimaFechaDelDia(rutina.dias[1], [reg('a', '2026-09-09')])).toBeUndefined()
+  })
+})
+
+describe('historiaDelEjercicio', () => {
+  // La misma rutina con "Press" el lunes (pesado) y el jueves (liviano); "viejo" es el Press de la rutina anterior.
+  const press = (id: string) => ({ ...ej(id), nombre: 'Press' })
+  const actual: Rutina = {
+    ...rutina,
+    id: 'nueva',
+    activa: true,
+    dias: [
+      { id: 'lun', nombre: 'Lunes', ejercicios: [press('pesado'), ej('otro')] },
+      { id: 'jue', nombre: 'Jueves', ejercicios: [press('liviano')] },
+    ],
+  }
+  const anotado = (ejercicioId: string, fecha: string, kg: number): Registro => ({ ...reg(ejercicioId, fecha), clave: 'press', nombre: 'Press', pesos: [kg] })
+  const registros = [anotado('viejo', '2026-08-20', 50), anotado('pesado', '2026-09-01', 80), anotado('liviano', '2026-09-04', 40)]
+  const historial = agruparPorEjercicio(registros).get('press')
+  const ids = (h: Registro[]) => h.map((r) => r.ejercicioId).sort()
+
+  it.each([
+    ['pesado', ['pesado', 'viejo']],
+    ['liviano', ['liviano', 'viejo']],
+  ])('%s: lo suyo y lo de la rutina anterior, no el otro Press de esta rutina', (id, esperado) => {
+    expect(ids(historiaDelEjercicio(id, actual, historial))).toEqual(esperado)
+  })
+
+  it('anotar el pesado no cambia lo anterior ni el récord del liviano', () => {
+    const liviano = historiaDelEjercicio('liviano', actual, historial)
+    expect(anteriorA(liviano, '2026-09-08', 'liviano')?.pesos).toEqual([40])
+    // El récord sale de lo suyo y de la rutina anterior (50); los 80 del pesado no cuentan.
+    expect(recordAntesDe(liviano, '2026-09-08')?.peso).toBe(50)
+    const pesado = historiaDelEjercicio('pesado', actual, historial)
+    expect(anteriorA(pesado, '2026-09-08', 'pesado')?.pesos).toEqual([80])
+  })
+
+  it('una rutina nueva (copiada) arranca con lo de la anterior por el nombre', () => {
+    const copia: Rutina = { ...actual, id: 'copia', dias: [{ id: 'd', nombre: 'Lunes', ejercicios: [press('nuevo')] }] }
+    expect(anteriorA(historiaDelEjercicio('nuevo', copia, historial), '2026-09-10', 'nuevo')?.pesos).toEqual([40])
+  })
+
+  it('sin nada anotado con ese nombre', () => {
+    expect(historiaDelEjercicio('pesado', actual, undefined)).toEqual([])
   })
 })

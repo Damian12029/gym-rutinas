@@ -5,6 +5,7 @@ import {
   agruparPorEjercicio,
   anteriorA,
   contarCompletos,
+  historiaDelEjercicio,
   notaAnteriorA,
   recordAntesDe,
   ultimaFechaDelDia,
@@ -51,6 +52,14 @@ export default function SesionPage() {
 
   const rutina = alumno?.rutinas.find((r) => r.id === rutinaId)
   const dia = rutina?.dias.find((d) => d.id === diaId)
+
+  // Lo anterior de cada ejercicio: lo suyo, sin mezclar otro de esta rutina que se llame igual.
+  const historiaPorEjercicio = useMemo(() => {
+    const mapa = new Map<string, Registro[]>()
+    if (!rutina || !dia) return mapa
+    for (const e of dia.ejercicios) mapa.set(e.id, historiaDelEjercicio(e.id, rutina, historial.get(claveEjercicio(e.nombre))))
+    return mapa
+  }, [rutina, dia, historial])
 
   // Si se borró la rutina o el día (p. ej. desde el lápiz de esta pantalla), se vuelve
   // a la ficha del alumno en lugar de quedar en "No encontrado".
@@ -228,6 +237,7 @@ export default function SesionPage() {
                 fecha={fecha}
                 registro={deLaFecha.get(e.id)}
                 historial={historial.get(claveEjercicio(e.nombre))}
+                historia={historiaPorEjercicio.get(e.id) ?? []}
               />
             ))}
           </ol>
@@ -285,6 +295,7 @@ function TarjetaEjercicio({
   fecha,
   registro,
   historial,
+  historia,
 }: {
   alumnoId: string
   /** Solo hoy: anotar pone al alumno en sala con este día. */
@@ -293,7 +304,10 @@ function TarjetaEjercicio({
   numero: number
   fecha: string
   registro: Registro | undefined
+  /** Para el progreso: todo lo anotado con este nombre. */
   historial: HistorialEjercicio | undefined
+  /** Para lo anterior y el récord: lo de este ejercicio (ver historiaDelEjercicio). */
+  historia: Registro[]
 }) {
   // Cada campo muestra lo que hay en la base, así lo que llega de otro dispositivo aparece solo.
   // Mientras se escribe (y hasta que la base lo tenga) se muestra lo escrito. Al grabar viaja solo
@@ -323,9 +337,9 @@ function TarjetaEjercicio({
   const nota = borradorNota?.texto ?? registro?.nota ?? ''
   const mostrarNota = notaAbierta || !!nota || enFoco === 'nota'
 
-  const anterior = historial ? anteriorA(historial.registros, fecha, ejercicio.id) : null
-  const notaAnterior = historial ? notaAnteriorA(historial.registros, fecha) : null
-  const record = historial ? recordAntesDe(historial.registros, fecha) : null
+  const anterior = anteriorA(historia, fecha, ejercicio.id)
+  const notaAnterior = notaAnteriorA(historia, fecha)
+  const record = recordAntesDe(historia, fecha)
   const maxHoy = pesoMaximo(pesos)
   const esRecord = maxHoy != null && record != null && maxHoy > record.peso
   const completo = pesos.slice(0, ejercicio.series).every((p) => p != null)

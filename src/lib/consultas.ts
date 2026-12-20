@@ -142,6 +142,18 @@ export function agruparPorEjercicio(registros: Registro[]): Map<string, Historia
   return mapa
 }
 
+/**
+ * Lo que se muestra al anotar un ejercicio (pesos de la vez anterior, nota y récord): lo suyo y,
+ * de otras rutinas, lo de los ejercicios con el mismo nombre, así una rutina nueva arranca con los
+ * pesos de la anterior. Otro ejercicio de la MISMA rutina con el mismo nombre es otro ejercicio
+ * (p. ej. sentadilla pesada un día y liviana otro): no se mezcla.
+ */
+export function historiaDelEjercicio(ejercicioId: string, rutina: Rutina, historial: HistorialEjercicio | undefined): Registro[] {
+  if (!historial) return []
+  const deEstaRutina = new Set(rutina.dias.flatMap((d) => d.ejercicios.map((e) => e.id)))
+  return historial.registros.filter((r) => r.ejercicioId === ejercicioId || !deEstaRutina.has(r.ejercicioId))
+}
+
 export interface Marca {
   peso: number
   fecha: string

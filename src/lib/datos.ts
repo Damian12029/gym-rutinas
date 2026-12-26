@@ -3,7 +3,7 @@ import type { Alumno, Dia, DiaParseado, Ejercicio, Registro, Rutina } from './ti
 import { claveEjercicio, hoy, uid } from './util'
 import { entrarEnSala } from './sala'
 import { cuandoNotaDe, cuandoSerie, sellarCambios, sellarRutinas } from './protocolo'
-import { anotarAlumno, anotarBajaAlumno, anotarBajaRegistro, anotarRegistro } from './sincronizacion'
+import { anotarAlumno, anotarBajaAlumno, anotarBajaRegistro, anotarRegistro, borradoSinSubir } from './sincronizacion'
 
 // Pide al navegador que no borre los datos si el teléfono se queda sin espacio.
 let persistenciaPedida = false
@@ -273,25 +273,28 @@ export async function guardarRegistro(p: {
 
   await db.transaction('rw', db.registros, db.pendientes, async () => {
     const existente = await db.registros.where('[ejercicioId+fecha]').equals([p.ejercicio.id, p.fecha]).first()
-    const pesos = [...(existente?.pesos ?? [])]
+    // Si se borró todo y falta subirlo, se sigue desde ahí: tiene cuándo se borró cada serie. Sin eso, al
+    // sincronizar vuelven las que no se anotan de nuevo (y la nota).
+    const previo = existente ?? (await borradoSinSubir(p.ejercicio.id, p.fecha))
+    const pesos = [...(previo?.pesos ?? [])]
     for (const [k, valor] of Object.entries(p.cambio.pesos ?? {})) {
       const i = Number(k)
       if (!Number.isInteger(i) || i < 0 || i >= MAX_SERIES_GUARDADAS) continue
-      if (existente && cuandoSerie(existente, i) > cuando) continue
+      if (previo && cuandoSerie(previo, i) > cuando) continue
       while (pesos.length < i) pesos.push(null)
       pesos[i] = valor
     }
     // Las series extra vacías al final no suman nada.
     while (pesos.length > p.ejercicio.series && pesos[pesos.length - 1] == null) pesos.pop()
-    const notaNueva = p.cambio.nota !== undefined && !(existente && cuandoNotaDe(existente) > cuando)
-    const nota = notaNueva ? (p.cambio.nota ?? '') : (existente?.nota ?? '')
+    const notaNueva = p.cambio.nota !== undefined && !(previo && cuandoNotaDe(previo) > cuando)
+    const nota = notaNueva ? (p.cambio.nota ?? '') : (previo?.nota ?? '')
     const vacio = pesos.every((x) => x == null) && !nota.trim()
     quedoAnotado = !vacio
     if (vacio && !existente) return
     if (existente && mismasSeries(existente.pesos, pesos) && existente.nota === nota) return
 
     const registro: Registro = {
-      id: existente?.id ?? uid(),
+      id: previo?.id ?? uid(),
       alumnoId: p.alumnoId,
       ejercicioId: p.ejercicio.id,
       clave: claveEjercicio(p.ejercicio.nombre),
@@ -299,9 +302,9 @@ export async function guardarRegistro(p: {
       fecha: p.fecha,
       pesos: vacio ? [] : pesos,
       nota: vacio ? '' : nota,
-      actualizado: Math.max(Date.now(), existente?.actualizado ?? 0),
+      actualizado: Math.max(Date.now(), previo?.actualizado ?? 0),
       // Cuándo se tocó cada serie: si el profe y el alumno anotan lo mismo sin señal, al juntar gana lo último.
-      ...sellarCambios(existente, vacio ? [] : pesos, vacio ? '' : nota, cuando),
+      ...sellarCambios(previo, vacio ? [] : pesos, vacio ? '' : nota, cuando),
     }
     if (vacio && existente) {
       await db.registros.delete(existente.id)

@@ -105,6 +105,11 @@ export async function anotarBajaRegistro(vacio: Registro): Promise<void> {
   pedirSincronizacion()
 }
 
+/** Lo que quedó de lo anotado si se borró todo y falta subirlo: vacío, con la fecha de cada serie borrada. */
+export async function borradoSinSubir(ejercicioId: string, fecha: string): Promise<Registro | undefined> {
+  return (await db.pendientes.get(claveRegistro(ejercicioId, fecha)))?.registro
+}
+
 /**
  * Cuando vuelve algo que se había borrado acá: el servidor puede tenerlo más completo que la copia (si no
  * llegó a enterarse del borrado) y ya lo mandó una vez, así que no lo mandaría de nuevo. Se baja todo otra

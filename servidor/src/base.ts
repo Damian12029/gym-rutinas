@@ -3,10 +3,14 @@ import {
   LARGO_CODIGO,
   codigoAlAzar,
   estaVacio,
+  fusionarAlumnos,
+  fusionarDelAlumno,
   fusionarRegistros,
+  mismoAlumno,
   mismoRegistro,
   normalizarCodigo,
   normalizarRegistro,
+  sellarRutinas,
   vaciarRegistro,
   type DispositivoConectado,
   type FilaAlumno,
@@ -323,7 +327,7 @@ export class Base {
   /**
    * Primero aplica lo que manda el dispositivo y después le devuelve lo que cambió desde
    * `desde` (lo suyo incluido, ya con la versión del servidor). El alumno ve y anota solo
-   * lo suyo; las rutinas las cambia solo el profe.
+   * lo suyo; de las rutinas, cambia las que cargó él y elige cuál usa.
    */
   sincronizar(acceso: Acceso, pedido: { desde: number; alumnos: unknown[]; registros: unknown[] }): RespuestaSincronizar {
     if (pedido.alumnos.length + pedido.registros.length > MAX_FILAS_POR_PEDIDO) throw new ErrorPedido(413, 'Demasiados cambios en un solo envío')
@@ -334,13 +338,12 @@ export class Base {
 
       for (const crudo of pedido.alumnos) {
         const f = leerFilaAlumno(crudo)
-        if (!f) continue
-        if (acceso.rol !== 'profe') {
-          // El alumno no cambia rutinas: se le devuelve lo que hay para que su teléfono vuelva atrás.
-          if (f.id === acceso.alumnoId) devolver.add(f.id)
-          continue
+        if (acceso.rol === 'profe') {
+          if (f) this.aplicarAlumno(f, siguiente)
+        } else if (acceso.alumnoId && !(f?.id === acceso.alumnoId && this.aplicarDelAlumno(f, siguiente))) {
+          // No entró nada (p. ej. tocó algo que es del profe): se le devuelve lo que hay para que su teléfono vuelva atrás.
+          devolver.add(acceso.alumnoId)
         }
-        this.aplicarAlumno(f, siguiente)
       }
       for (const crudo of pedido.registros) {
         const f = leerFilaRegistro(crudo)
@@ -383,14 +386,34 @@ export class Base {
       if (f.baja == null) this.guardarAlumno(f.id, f.alumno, f.actualizado, null, siguiente())
       return
     }
-    // Directo: el dispositivo partió de la última versión. Si no, otro lo cambió en el medio
-    // y gana el cambio más nuevo (un alumno es un documento entero: no se mezclan rutinas).
+    // Directo: el dispositivo partió de la última versión. Si no, otro lo cambió en el medio.
     const directo = f.v !== undefined && f.v === cur.seq
-    if (!directo && f.actualizado <= cur.actualizado) return
     // La fecha guardada nunca retrocede, así una copia vieja de otro teléfono no le gana después.
     const actualizado = Math.max(f.actualizado, cur.actualizado)
-    this.guardarAlumno(f.id, f.baja == null ? f.alumno : null, actualizado, f.baja, siguiente())
+    if (f.alumno && cur.datos && cur.baja == null) {
+      const actual = JSON.parse(cur.datos) as Alumno
+      // Una versión anterior de la app no le pone fecha a lo que cambia: se la pone el servidor.
+      const alumno = directo ? sellarRutinas(actual, f.alumno, f.actualizado) : fusionarAlumnos(actual, f.alumno)
+      if (directo || !mismoAlumno(alumno, actual)) this.guardarAlumno(f.id, alumno, actualizado, null, siguiente())
+      return
+    }
+    // Uno de los dos es un borrado: gana el más nuevo.
+    if (!directo && f.actualizado <= cur.actualizado) return
+    this.guardarAlumno(f.id, f.alumno, actualizado, f.baja, siguiente())
     if (f.baja != null && cur.baja == null) this.darDeBajaLoDelAlumno(f.id, actualizado, siguiente)
+  }
+
+  /** Lo que cambió el alumno en sus rutinas. False si no quedó nada para guardar. */
+  private aplicarDelAlumno(f: EntradaAlumno, siguiente: () => number): boolean {
+    const [cur] = this.sql.filas<AlumnoBD>(`SELECT id, datos, actualizado, baja, seq FROM alumnos WHERE id = ?`, f.id)
+    if (!f.alumno || !cur?.datos || cur.baja != null) return false
+    const actual = JSON.parse(cur.datos) as Alumno
+    const alumno = fusionarDelAlumno(actual, f.alumno)
+    if (mismoAlumno(alumno, actual) || JSON.stringify(alumno).length > MAX_LARGO_ALUMNO) return false
+    // `actualizado` es de los cambios del profe: con él se decide si se borra al alumno y qué nombre
+    // y notas quedan. Lo que cambia el alumno lleva su fecha adentro, rutina por rutina.
+    this.guardarAlumno(f.id, alumno, cur.actualizado, null, siguiente())
+    return true
   }
 
   private aplicarRegistro(acceso: Acceso, f: EntradaRegistro, siguiente: () => number): void {

@@ -2,7 +2,7 @@ import { db } from './db'
 import type { Alumno, Dia, DiaParseado, Ejercicio, Registro, Rutina } from './tipos'
 import { claveEjercicio, hoy, uid } from './util'
 import { entrarEnSala } from './sala'
-import { cuandoNotaDe, cuandoSerie, sellarCambios } from './protocolo'
+import { cuandoNotaDe, cuandoSerie, sellarCambios, sellarRutinas } from './protocolo'
 import { anotarAlumno, anotarBajaAlumno, anotarBajaRegistro, anotarRegistro } from './sincronizacion'
 
 // Pide al navegador que no borre los datos si el teléfono se queda sin espacio.
@@ -21,9 +21,10 @@ export async function pedirPersistencia(forzar = false): Promise<boolean> {
 
 // ---------- Alumnos ----------
 
-export async function crearAlumno(nombre: string): Promise<string> {
+/** `propia`: es la ficha de quien usa la app, sin profe. */
+export async function crearAlumno(nombre: string, { propia = false }: { propia?: boolean } = {}): Promise<string> {
   const ahora = Date.now()
-  const alumno: Alumno = { id: uid(), nombre: nombre.trim(), notas: '', rutinas: [], creado: ahora, actualizado: ahora }
+  const alumno: Alumno = { id: uid(), nombre: nombre.trim(), notas: '', rutinas: [], creado: ahora, actualizado: ahora, ...(propia ? { propia: true as const } : {}) }
   await db.transaction('rw', db.alumnos, db.pendientes, async () => {
     await db.alumnos.add(alumno)
     await anotarAlumno(alumno.id)
@@ -36,10 +37,19 @@ export async function modificarAlumno(id: string, cambio: (a: Alumno) => void): 
   await db.transaction('rw', db.alumnos, db.pendientes, async () => {
     const alumno = await db.alumnos.get(id)
     if (!alumno) throw new Error('El alumno ya no existe')
+    const previo = JSON.parse(JSON.stringify(alumno)) as Alumno
     cambio(alumno)
     alumno.actualizado = Date.now()
-    await db.alumnos.put(alumno)
+    await db.alumnos.put(sellarRutinas(previo, alumno, alumno.actualizado))
     await anotarAlumno(id)
+  })
+}
+
+/** Con un solo alumno cargado: es uno mismo (la app abre en sus rutinas) o el primero de una lista. */
+export async function usarParaMi(id: string, propia: boolean): Promise<void> {
+  await modificarAlumno(id, (a) => {
+    if (propia) a.propia = true
+    else delete a.propia
   })
 }
 
@@ -76,14 +86,18 @@ export function ejercicioVacio(): Ejercicio {
   return { id: uid(), nombre: '', series: 3, reps: '', descanso: '', indicaciones: '' }
 }
 
-/** Crea la rutina como activa; las anteriores quedan guardadas sin borrar lo anotado. */
-export async function crearRutina(alumnoId: string, nombre: string, dias: Dia[]): Promise<string> {
+/**
+ * Crea la rutina como activa; las anteriores quedan guardadas sin borrar lo anotado.
+ * `delAlumno`: la carga el alumno desde su app (después la puede cambiar él, además del profe).
+ */
+export async function crearRutina(alumnoId: string, nombre: string, dias: Dia[], { delAlumno = false }: { delAlumno?: boolean } = {}): Promise<string> {
   const rutina: Rutina = {
     id: uid(),
     nombre: nombre.trim() || 'Rutina',
     creada: hoy(),
     activa: true,
     dias: dias.length ? dias : [{ id: uid(), nombre: 'Día 1', ejercicios: [] }],
+    ...(delAlumno ? { delAlumno: true as const } : {}),
   }
   await modificarAlumno(alumnoId, (a) => {
     for (const r of a.rutinas) r.activa = false

@@ -1,7 +1,9 @@
 # Rutinas
 
-App web instalable (PWA) para que un entrenador lleve las rutinas de sus alumnos y anote el peso de cada serie desde el celular.
+App web instalable (PWA) para llevar las rutinas del gimnasio y anotar el peso de cada serie desde el celular. La usa un entrenador con sus alumnos, o alguien solo, sin profe.
 
+- **Tres formas de usarla** (`src/lib/vista.ts`): *profe*, con la lista de alumnos; *alumno*, que entra con el link de su profe y ve solo lo suyo; y *para mí*, sin profe, donde la app abre directo en las rutinas propias. La primera vez pregunta cuál. Con un solo alumno cargado y sin conectar, se cambia en Ajustes → Cómo la usás.
+- **El alumno puede cargar sus rutinas**: las que cargó las cambia y las borra él; las del profe las usa, pero no las toca. La nueva queda en uso y la anterior pasa al historial, desde donde puede volver a usarla. El profe ve y puede corregir todas.
 - **Alumnos**, cada uno con sus **rutinas** (una activa, las anteriores quedan guardadas), cada rutina con **días** y cada día con **ejercicios** (series, repeticiones, descanso, indicaciones).
 - **Pegar rutina**: se pega el texto tal como se manda por WhatsApp ("Día 1", un ejercicio por renglón) y la app arma días y ejercicios. También se puede copiar una rutina de otro alumno o cargarla a mano.
 - **Anotar**: en cada día, un casillero de kilos por serie. Muestra lo de la vez anterior y el récord, avisa cuando hay récord nuevo y se guarda solo.
@@ -12,7 +14,9 @@ App web instalable (PWA) para que un entrenador lleve las rutinas de sus alumnos
 
 ## Dónde quedan los datos
 
-En el teléfono (IndexedDB del navegador). No hay servidor ni cuentas. Por eso existe **Ajustes → Copia de seguridad**: genera un `.json` que se puede mandar a WhatsApp, Drive o mail, y **Restaurar** lo vuelve a cargar (en el mismo teléfono o en otro). La pantalla principal recuerda hacer la copia si pasaron más de 7 días.
+Siempre en el teléfono (IndexedDB del navegador), así anda sin internet. Conectado con el link del profe, además se sincroniza con el servidor (`servidor/`: un Worker de Cloudflare con SQLite). Si dos dispositivos cambian algo a la vez, lo anotado se junta serie por serie y las rutinas, rutina por rutina: gana lo último que se tocó (`src/lib/protocolo.ts`).
+
+Sin conectar (por ejemplo, quien la usa sin profe) no hay otra copia que la del teléfono. Por eso existe **Ajustes → Copia de seguridad**: genera un archivo que se puede mandar a WhatsApp, Drive o mail, y **Restaurar** lo vuelve a cargar (en el mismo teléfono o en otro). La app recuerda hacer la copia si pasaron más de 7 días.
 
 En iPhone la app instalada (Agregar a inicio) guarda los datos aparte de Safari: conviene instalarla antes de cargar datos.
 

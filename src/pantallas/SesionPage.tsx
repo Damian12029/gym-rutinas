@@ -13,16 +13,16 @@ import {
   useRegistrosAlumno,
   type HistorialEjercicio,
 } from '../lib/consultas'
-import { guardarRegistro, type CambioRegistro } from '../lib/datos'
+import { activarRutina, guardarRegistro, type CambioRegistro } from '../lib/datos'
 import { cuandoNotaDe, cuandoSerie } from '../lib/protocolo'
-import { avisarError } from '../lib/aviso'
+import { avisar, avisarError } from '../lib/aviso'
 import type { Ejercicio, Registro } from '../lib/tipos'
 import { useHoy } from '../lib/hooks'
 import { rutaAnterior } from '../lib/navegacion'
 import { entrarEnSala, rutaSesion, salirDeSala, useSala } from '../lib/sala'
 import { BarraSala } from '../componentes/Sala'
 import { IndicadorSinc } from '../componentes/EnLinea'
-import { useEsAlumno } from '../lib/sincronizacion'
+import { puedeCambiar, useVista } from '../lib/vista'
 import { claveEjercicio, diaSemana, esFechaISO, fechaCorta, formatoKg, leerPeso, pesoATexto, pesoMaximo } from '../lib/util'
 import { Boton, BotonIcono, Cargando, Encabezado, NoEncontrado, Pagina, Vacio, claseInput, cx, useIrA, useVolver } from '../componentes/ui'
 
@@ -37,7 +37,7 @@ export default function SesionPage() {
   const volver = useVolver()
   const irA = useIrA()
   const navigate = useNavigate()
-  const esAlumno = useEsAlumno()
+  const vista = useVista()
 
   const hoyISO = useHoy()
   const fechaParam = params.get('fecha')
@@ -82,9 +82,13 @@ export default function SesionPage() {
     if (idAlumno && idRutina && idDia && esHoy && yaEnSala) entrarEnSala(idAlumno, idRutina, idDia).catch(avisarError)
   }, [idAlumno, idRutina, idDia, esHoy, yaEnSala])
 
-  if (alumno === undefined || registros === undefined || faltaDia) return <Cargando />
+  if (alumno === undefined || registros === undefined || faltaDia || !vista) return <Cargando />
   if (!alumno || !rutina || !dia) return <NoEncontrado texto="Ese alumno no existe o se borró." />
 
+  /** La mira su dueño, con o sin profe: no hay lista de alumnos atrás. */
+  const suya = vista !== 'profe'
+  const cambiable = puedeCambiar(vista, rutina)
+  const inicio = suya ? `/alumno/${alumno.id}` : '/'
   const completos = contarCompletos(dia, [...deLaFecha.values()])
   const enSala = sala?.some((e) => e.alumnoId === alumno.id) ?? false
 
@@ -94,7 +98,18 @@ export default function SesionPage() {
     if (!alumno) return
     const previa = rutaAnterior()
     if (previa === `/alumno/${alumno.id}` || previa?.startsWith(`/alumno/${alumno.id}/`)) volver(`/alumno/${alumno.id}`)
-    else irA('/')
+    else irA(inicio)
+  }
+
+  async function volverAUsar() {
+    if (!alumno || !rutina) return
+    try {
+      await activarRutina(alumno.id, rutina.id)
+      avisar('Listo: es tu rutina de ahora')
+      volver(`/alumno/${alumno.id}`)
+    } catch (e) {
+      avisarError(e)
+    }
   }
 
   async function termino() {
@@ -103,7 +118,7 @@ export default function SesionPage() {
       await salirDeSala(alumno.id)
       const siguiente = sala?.find((e) => e.alumnoId !== alumno.id)
       if (siguiente) navigate(rutaSesion(siguiente.alumnoId, siguiente.rutinaId, siguiente.diaId), { replace: true, state: { sala: true } })
-      else irA('/')
+      else irA(inicio)
     } catch (e) {
       avisarError(e)
     }
@@ -131,11 +146,11 @@ export default function SesionPage() {
         titulo={alumno.nombre}
         subtitulo={rutina.activa ? dia.nombre : `${dia.nombre} · ${rutina.nombre} (anterior)`}
         onVolver={atras}
-        debajo={esAlumno ? undefined : <BarraSala actual={{ alumno, rutina, dia, completos, esHoy }} />}
+        debajo={suya ? undefined : <BarraSala actual={{ alumno, rutina, dia, completos, esHoy }} />}
         acciones={
           <>
             <IndicadorSinc />
-            {!esAlumno && (
+            {cambiable && (
               <Link
                 to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
                 aria-label="Editar rutina"
@@ -146,7 +161,7 @@ export default function SesionPage() {
             )}
             <Link
               to={`/alumno/${alumno.id}`}
-              aria-label="Ficha del alumno: progreso, rutinas y datos"
+              aria-label={suya ? 'Tus rutinas y tu progreso' : 'Ficha del alumno: progreso, rutinas y datos'}
               className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2"
             >
               <UserRound className="h-5 w-5" />
@@ -155,6 +170,14 @@ export default function SesionPage() {
         }
       />
       <Pagina>
+        {suya && !rutina.activa && (
+          <div className="mb-4 rounded-2xl bg-acento-suave px-4 py-3">
+            <p className="text-sm">Esta rutina no es la que estás usando ahora.</p>
+            <Boton className="mt-2 w-full" onClick={() => void volverAUsar()}>
+              Volver a usar esta rutina
+            </Boton>
+          </div>
+        )}
         {rutina.dias.length > 1 && (
           <div
             role="tablist"
@@ -215,14 +238,14 @@ export default function SesionPage() {
         </div>
 
         {dia.ejercicios.length === 0 ? (
-          <Vacio titulo="Este día no tiene ejercicios" texto={esAlumno ? 'Tu profe todavía no los cargó.' : undefined}>
-            {!esAlumno && (
-            <Link
-              to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
-              className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
-            >
-              <Pencil className="h-5 w-5" /> Cargar ejercicios
-            </Link>
+          <Vacio titulo="Este día no tiene ejercicios" texto={cambiable ? undefined : 'Tu profe todavía no los cargó.'}>
+            {cambiable && (
+              <Link
+                to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
+                className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
+              >
+                <Pencil className="h-5 w-5" /> Cargar ejercicios
+              </Link>
             )}
           </Vacio>
         ) : (
@@ -245,7 +268,7 @@ export default function SesionPage() {
         <p className="mt-6 text-center text-xs text-texto-3">Lo que anotás se guarda solo.</p>
         {enSala && (
           <Boton variante="secundario" className="mt-4 w-full" onClick={() => void termino()}>
-            <LogOut className="h-5 w-5" /> {alumno.nombre.split(/\s+/)[0]} terminó por hoy
+            <LogOut className="h-5 w-5" /> {suya ? 'Terminé por hoy' : `${alumno.nombre.split(/\s+/)[0]} terminó por hoy`}
           </Boton>
         )}
       </Pagina>

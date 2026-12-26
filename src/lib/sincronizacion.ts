@@ -4,7 +4,10 @@ import { db, escribirMeta, leerMeta, type Pendiente } from './db'
 import type { Alumno, Registro } from './tipos'
 import {
   estaVacio,
+  fusionarAlumnos,
+  fusionarDelAlumno,
   fusionarRegistros,
+  mismoAlumno,
   normalizarCodigo,
   type DispositivoConectado,
   type FilaAlumno,
@@ -345,11 +348,18 @@ async function borrarAlumnoLocal(id: string): Promise<void> {
   await db.pendientes.filter((p) => p.alumnoId === id).delete()
 }
 
-async function aplicarAlumno(f: FilaAlumno): Promise<void> {
+async function aplicarAlumno(f: FilaAlumno, rol: Rol): Promise<void> {
   const clave = claveAlumno(f.id)
   const pendiente = await db.pendientes.get(clave)
   const local = await db.alumnos.get(f.id)
-  // Se cambió acá mientras viajaba y es más nuevo: queda, y se sube sobre esta versión.
+  if (pendiente && local && f.baja == null && f.alumno) {
+    // Se cambió acá mientras viajaba: se juntan las dos versiones, y el resultado se sube sobre esta.
+    const junto = rol === 'alumno' ? fusionarDelAlumno(f.alumno, local) : fusionarAlumnos(f.alumno, local)
+    await db.alumnos.put({ ...junto, v: f.v })
+    if (mismoAlumno(junto, f.alumno)) await db.pendientes.delete(clave)
+    return
+  }
+  // Lo borraron en otro lado, pero lo de acá es más nuevo: queda, y se sube sobre esa versión.
   if (pendiente && local && local.actualizado > f.actualizado) {
     await db.alumnos.update(f.id, { v: f.v })
     return
@@ -416,7 +426,7 @@ async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): P
     const actuales = await db.pendientes.bulkGet(lote.map((p) => p.clave))
     const subidos = lote.filter((p, i) => actuales[i]?.marca === p.marca).map((p) => p.clave)
     if (subidos.length) await db.pendientes.bulkDelete(subidos)
-    for (const f of res.alumnos) await aplicarAlumno(f)
+    for (const f of res.alumnos) await aplicarAlumno(f, res.yo.rol)
     await aplicarRegistros(res.registros)
     await escribirMeta(META_DESDE, String(res.hasta))
     // Casi nunca cambia: se escribe solo si cambió (ver `consumoSinAnotar`).
@@ -776,9 +786,4 @@ export function useYo(): Yo | null | undefined {
     },
     () => yoActual,
   )
-}
-
-/** El alumno ve solo su rutina: sin editar, sin otros alumnos. */
-export function useEsAlumno(): boolean {
-  return useYo()?.rol === 'alumno'
 }

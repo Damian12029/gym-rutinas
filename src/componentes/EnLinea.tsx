@@ -18,6 +18,7 @@ import {
   useYo,
 } from '../lib/sincronizacion'
 import { fechaCorta, fechaLarga, fechaISO } from '../lib/util'
+import { useVista } from '../lib/vista'
 import { Boton, BotonIcono, Confirmar, Hoja, cx, useIrA } from './ui'
 
 async function sincronizarConAviso(): Promise<void> {
@@ -182,6 +183,7 @@ export function EnLineaAjustes() {
   const c = useConectado()
   const e = useEstadoSincronizacion()
   const irA = useIrA()
+  const solo = useVista() === 'solo'
   const [hoja, setHoja] = useState(false)
   const [invitacion, setInvitacion] = useState<RespuestaInvitacion | null>(null)
   const [saliendo, setSaliendo] = useState(false)
@@ -192,9 +194,11 @@ export function EnLineaAjustes() {
     return (
       <>
         <p className="text-sm text-texto-2">
-          Los datos están solo en este dispositivo. Con el link o el código que te pasaron, se guardan en línea y se ven en todos tus dispositivos.
+          {solo
+            ? 'Tus datos están solo en este dispositivo. Si más adelante tenés un profe que use la app, conectate con el link o el código que te pase.'
+            : 'Los datos están solo en este dispositivo. Con el link o el código que te pasaron, se guardan en línea y se ven en todos tus dispositivos.'}
         </p>
-        <Boton className="mt-4 w-full" onClick={() => irA('/vincular')}>
+        <Boton variante={solo ? 'secundario' : 'primario'} className="mt-4 w-full" onClick={() => irA('/vincular')}>
           <Link2 className="h-5 w-5" /> Conectar con un código
         </Boton>
       </>

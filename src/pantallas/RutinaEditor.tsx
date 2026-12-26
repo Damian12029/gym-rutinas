@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import EjercicioForm from '../componentes/EjercicioForm'
 import { useAlumno } from '../lib/consultas'
@@ -21,6 +21,7 @@ import { parsearRutina } from '../lib/parser'
 import { avisar, avisarError } from '../lib/aviso'
 import type { Dia, Ejercicio, Rutina } from '../lib/tipos'
 import { fechaCorta } from '../lib/util'
+import { puedeCambiar, useVista } from '../lib/vista'
 import { Boton, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, claseInput, useVolver } from '../componentes/ui'
 
 type EdicionEjercicio = { diaId: string; ejercicio: Ejercicio; esNuevo: boolean }
@@ -29,6 +30,7 @@ export default function RutinaEditor() {
   const { alumnoId, rutinaId } = useParams()
   const volver = useVolver()
   const alumno = useAlumno(alumnoId)
+  const vista = useVista()
   const [edicion, setEdicion] = useState<EdicionEjercicio | null>(null)
   const [diaEditado, setDiaEditado] = useState<string | null>(null)
   const [pegarEn, setPegarEn] = useState<string | null>(null)
@@ -36,10 +38,13 @@ export default function RutinaEditor() {
   const [borrarDiaSel, setBorrarDiaSel] = useState<Dia | null>(null)
   const [borrarRut, setBorrarRut] = useState(false)
 
-  if (alumno === undefined) return <Cargando />
+  if (alumno === undefined || !vista) return <Cargando />
   const rutina = alumno?.rutinas.find((r) => r.id === rutinaId)
   if (!alumno || !rutina) return <NoEncontrado texto="Esa rutina no existe o se borró." volverA={alumno ? `/alumno/${alumno.id}` : '/'} />
+  if (!puedeCambiar(vista, rutina)) return <Navigate to={`/alumno/${alumno.id}`} replace />
 
+  const suya = vista !== 'profe'
+  const cambioDeRutina = suya ? '¿Cambiaste de rutina?' : '¿Le cambiaste la rutina?'
   const aId = alumno.id
   const rId = rutina.id
   const correr = (p: Promise<unknown>): Promise<void> => p.then(() => undefined, avisarError)
@@ -56,14 +61,14 @@ export default function RutinaEditor() {
           <Link to={`/alumno/${aId}/nueva-rutina`} className="mb-4 flex items-center gap-3 rounded-2xl border border-borde bg-sup px-4 py-3 active:bg-sup-2">
             <RefreshCw className="h-5 w-5 shrink-0 text-acento" />
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold">¿Le cambiaste la rutina?</span>
+              <span className="block font-semibold">{cambioDeRutina}</span>
               <span className="block text-sm text-texto-3">Cargá la nueva: esta pasa al historial con todo lo anotado.</span>
             </span>
             <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
           </Link>
         ) : (
           <div className="mb-4 rounded-2xl bg-acento-suave px-4 py-3">
-            <p className="text-sm">Esta rutina no es la que usa ahora {alumno.nombre}.</p>
+            <p className="text-sm">Esta rutina no es la que {suya ? 'estás usando ahora' : `usa ahora ${alumno.nombre}`}.</p>
             <Boton
               className="mt-2 w-full"
               onClick={() =>
@@ -225,7 +230,7 @@ export default function RutinaEditor() {
         titulo={`¿Borrar la rutina "${rutina.nombre}"?`}
         texto={
           rutina.activa
-            ? 'Si le cambiaste la rutina, no hace falta borrarla: con "¿Le cambiaste la rutina?" (arriba de todo) queda en el historial. Si la borrás, lo anotado se conserva en Progreso.'
+            ? `Si ${suya ? 'cambiaste de' : 'le cambiaste la'} rutina, no hace falta borrarla: con "${cambioDeRutina}" (arriba de todo) queda en el historial. Si la borrás, lo anotado se conserva en Progreso.`
             : 'Sale del historial. Lo ya anotado se conserva en Progreso.'
         }
         accion="Borrar rutina"

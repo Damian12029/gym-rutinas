@@ -1,4 +1,4 @@
-import type { Alumno, Registro } from './tipos'
+import type { Alumno, Registro, Rutina } from './tipos'
 
 // Lo que viaja entre la app y el servidor. Lo usan los dos lados, así el formato vive en un solo lugar.
 
@@ -233,4 +233,113 @@ export function mismoRegistro(a: Registro, b: Registro): boolean {
     iguales(x.pesos, y.pesos) &&
     iguales(x.cuandoPesos ?? [], y.cuandoPesos ?? [])
   )
+}
+
+// ---------- Las rutinas en dos dispositivos ----------
+
+/** Lo que tiene adentro una rutina, para saber si cambió. Cuál es la activa va aparte. */
+function contenidoRutina(r: Rutina): string {
+  return JSON.stringify([
+    r.nombre,
+    r.creada,
+    r.dias.map((d) => [d.id, d.nombre, d.ejercicios.map((e) => [e.id, e.nombre, e.series, e.reps, e.descanso, e.indicaciones])]),
+  ])
+}
+
+function idActiva(a: Alumno): string | undefined {
+  return a.rutinas.find((r) => r.activa)?.id
+}
+
+/**
+ * La ficha después de un cambio, con su fecha en lo que cambió: cada rutina tocada, las que se
+ * borraron y cuál es la activa. La fecha es siempre mayor que la que había, aunque el reloj de este
+ * teléfono atrase: lo que se cambia mirando una versión le gana a esa versión.
+ */
+export function sellarRutinas(previo: Alumno, nuevo: Alumno, ahora: number): Alumno {
+  const despuesDe = (cuando: number | undefined) => Math.max(ahora, (cuando ?? 0) + 1)
+  const antes = new Map(previo.rutinas.map((r) => [r.id, r]))
+  const rutinas = nuevo.rutinas.map((r) => {
+    const p = antes.get(r.id)
+    antes.delete(r.id)
+    const yaSellada = !p || (r.actualizado ?? 0) > (p.actualizado ?? 0)
+    return yaSellada || contenidoRutina(r) === contenidoRutina(p) ? r : { ...r, actualizado: despuesDe(p.actualizado) }
+  })
+  const borradas: Record<string, number> = { ...previo.rutinasBorradas, ...nuevo.rutinasBorradas }
+  for (const p of antes.values()) if ((borradas[p.id] ?? 0) <= (p.actualizado ?? 0)) borradas[p.id] = despuesDe(p.actualizado)
+  const otraActiva = idActiva(nuevo) !== idActiva(previo) && (nuevo.cuandoActiva ?? 0) <= (previo.cuandoActiva ?? 0)
+  return {
+    ...nuevo,
+    rutinas,
+    ...(Object.keys(borradas).length ? { rutinasBorradas: borradas } : {}),
+    ...(otraActiva ? { cuandoActiva: despuesDe(previo.cuandoActiva) } : {}),
+  }
+}
+
+/**
+ * Junta dos versiones de la ficha cambiadas en dos dispositivos (p. ej. el profe corrige una rutina
+ * mientras el alumno carga otra): rutina por rutina gana la que se tocó último, y lo que uno todavía
+ * no vio del otro queda. El nombre y las notas salen de la versión más nueva.
+ */
+export function fusionarAlumnos(base: Alumno, otro: Alumno): Alumno {
+  const [nuevo, viejo] = otro.actualizado > base.actualizado ? [otro, base] : [base, otro]
+
+  const borradas: Record<string, number> = { ...base.rutinasBorradas }
+  for (const [id, cuando] of Object.entries(otro.rutinasBorradas ?? {})) borradas[id] = Math.max(cuando, borradas[id] ?? 0)
+
+  const delViejo = new Map(viejo.rutinas.map((r) => [r.id, r]))
+  const todas = nuevo.rutinas.map((r) => {
+    const v = delViejo.get(r.id)
+    delViejo.delete(r.id)
+    return v && (v.actualizado ?? 0) > (r.actualizado ?? 0) ? v : r
+  })
+  // La lista va de la más nueva a la más vieja: las que están de un solo lado entran en su lugar.
+  for (const r of [...delViejo.values()].reverse()) {
+    const i = todas.findIndex((x) => x.creada <= r.creada)
+    todas.splice(i < 0 ? todas.length : i, 0, r)
+  }
+  const rutinas = todas.filter((r) => (r.actualizado ?? 0) >= (borradas[r.id] ?? 0))
+
+  // La activa es la última que se eligió. Si justo se borró, la del otro lado.
+  const cuandoBase = base.cuandoActiva ?? 0
+  const cuandoOtro = otro.cuandoActiva ?? 0
+  const [manda, sino] = cuandoOtro === cuandoBase ? [nuevo, viejo] : cuandoOtro > cuandoBase ? [otro, base] : [base, otro]
+  const activa = [idActiva(manda), idActiva(sino)].find((id) => rutinas.some((r) => r.id === id))
+  const cuandoActiva = Math.max(cuandoBase, cuandoOtro)
+
+  return {
+    ...nuevo,
+    rutinas: rutinas.map((r) => (r.activa === (r.id === activa) ? r : { ...r, activa: r.id === activa })),
+    ...(Object.keys(borradas).length ? { rutinasBorradas: borradas } : {}),
+    ...(cuandoActiva ? { cuandoActiva } : {}),
+  }
+}
+
+/**
+ * Lo que mandó el alumno, junto con lo que hay. Suyo es: las rutinas que cargó él y elegir cuál usa.
+ * Lo demás (su nombre, las notas, las rutinas del profe) queda como en `base`, aunque la copia de su
+ * teléfono sea vieja o diga otra cosa.
+ */
+export function fusionarDelAlumno(base: Alumno, propuesto: Alumno): Alumno {
+  const actuales = new Map(base.rutinas.map((r) => [r.id, r]))
+  const rutinas = propuesto.rutinas.flatMap((r): Rutina[] => {
+    const actual = actuales.get(r.id)
+    if (actual && !actual.delAlumno) return [{ ...actual, activa: r.activa }]
+    // Una del profe que ya no está la borró el profe: no vuelve.
+    return r.delAlumno ? [r] : []
+  })
+  const borradas = Object.entries(propuesto.rutinasBorradas ?? {}).filter(([id]) => actuales.get(id)?.delAlumno)
+  return fusionarAlumnos(base, { ...base, rutinas, cuandoActiva: propuesto.cuandoActiva, rutinasBorradas: Object.fromEntries(borradas) })
+}
+
+/** Mismos datos, mismas rutinas y misma activa: no hay nada para guardar. */
+export function mismoAlumno(a: Alumno, b: Alumno): boolean {
+  const huella = (x: Alumno) =>
+    JSON.stringify([
+      x.nombre,
+      x.notas,
+      x.cuandoActiva ?? 0,
+      Object.entries(x.rutinasBorradas ?? {}).sort(),
+      x.rutinas.map((r) => [r.id, r.activa, r.actualizado ?? 0, !!r.delAlumno, contenidoRutina(r)]),
+    ])
+  return huella(a) === huella(b)
 }

@@ -11,8 +11,10 @@ import { fechaCorta, haceCuanto } from '../lib/util'
 import { Boton, BotonIcono, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useVolver } from '../componentes/ui'
 import { HojaCodigo, IndicadorSinc } from '../componentes/EnLinea'
 import { SugerenciaInstalar } from '../componentes/SugerenciaInstalar'
+import { AvisoCopia } from '../componentes/AvisoCopia'
 import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion, useYo } from '../lib/sincronizacion'
 import type { RespuestaInvitacion } from '../lib/protocolo'
+import { puedeCambiar, useVista, type Vista } from '../lib/vista'
 
 export default function AlumnoPage() {
   const { alumnoId } = useParams()
@@ -24,7 +26,8 @@ export default function AlumnoPage() {
   const conectado = useConectado()
   const yo = useYo()
   const { problema } = useEstadoSincronizacion()
-  const esAlumno = yo?.rol === 'alumno'
+  const vista = useVista()
+  const esAlumno = vista === 'alumno'
   const [hojaLink, setHojaLink] = useState(false)
   const [invitacion, setInvitacion] = useState<RespuestaInvitacion | null>(null)
 
@@ -38,7 +41,7 @@ export default function AlumnoPage() {
     return mapa
   }, [registros])
 
-  if (alumno === undefined) return <Cargando />
+  if (alumno === undefined || !vista) return <Cargando />
   if (alumno === null) {
     // Recién conectado, la rutina del alumno todavía está bajando.
     if (esAlumno && problema !== 'desconectado') return <Cargando />
@@ -58,6 +61,10 @@ export default function AlumnoPage() {
     }
   }
 
+  /** La mira su dueño, con o sin profe: se le habla a él y no hay lista de alumnos atrás. */
+  const suya = vista !== 'profe'
+  /** Con profe, los dos ven cuáles cargó el alumno. */
+  const quienLaCargo = (r: Rutina) => (!r.delAlumno ? '' : suya ? ' · la cargaste vos' : ` · la cargó ${alumno.nombre}`)
   const activa = alumno.rutinas.find((r) => r.activa)
   const enSala = sala?.find((e) => e.alumnoId === alumno.id)
   const toca = activa && registros ? diaQueLeToca(activa, ultimoRegistro(registros), hoyISO, enSala) : undefined
@@ -67,28 +74,27 @@ export default function AlumnoPage() {
     <>
       <Encabezado
         titulo={alumno.nombre}
-        volverA={esAlumno ? undefined : '/'}
+        volverA={suya ? undefined : '/'}
         acciones={
-          esAlumno ? (
-            <>
-              <IndicadorSinc />
+          <>
+            <IndicadorSinc />
+            {!esAlumno && (
+              <BotonIcono etiqueta={suya ? 'Tus datos' : 'Editar alumno'} onClick={() => setEditando(true)}>
+                <Pencil className="h-5 w-5" />
+              </BotonIcono>
+            )}
+            {suya && (
               <Link to="/ajustes" aria-label="Ajustes" className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2">
                 <Settings className="h-5 w-5" />
               </Link>
-            </>
-          ) : (
-            <>
-              <IndicadorSinc />
-              <BotonIcono etiqueta="Editar alumno" onClick={() => setEditando(true)}>
-                <Pencil className="h-5 w-5" />
-              </BotonIcono>
-            </>
-          )
+            )}
+          </>
         }
       />
       <Pagina>
-        {/* Al alumno la app lo trae directo acá: el aviso de Inicio no lo vería nunca. */}
-        {esAlumno && <SugerenciaInstalar />}
+        {/* A quien ve solo lo suyo la app lo trae directo acá: los avisos de Inicio no los vería nunca. */}
+        {suya && <SugerenciaInstalar hayDatos={alumno.rutinas.length > 0} />}
+        {vista === 'solo' && <AvisoCopia />}
         {alumno.notas && <p className="mb-4 whitespace-pre-line rounded-2xl bg-sup-2 px-4 py-3 text-sm text-texto-2">{alumno.notas}</p>}
 
         {activa ? (
@@ -96,9 +102,12 @@ export default function AlumnoPage() {
             <div className="mb-2 flex items-end justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold">{activa.nombre}</h2>
-                <p className="text-xs text-texto-3">Desde el {fechaCorta(activa.creada)}</p>
+                <p className="text-xs text-texto-3">
+                  Desde el {fechaCorta(activa.creada)}
+                  {quienLaCargo(activa)}
+                </p>
               </div>
-              {!esAlumno && (
+              {puedeCambiar(vista, activa) && (
                 <Link
                   to={`/alumno/${alumno.id}/rutina/${activa.id}`}
                   className="flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-acento active:bg-acento-suave"
@@ -109,7 +118,7 @@ export default function AlumnoPage() {
             </div>
 
             {activa.dias.length === 0 ? (
-              <Vacio titulo="La rutina no tiene días" texto={esAlumno ? 'Tu profe todavía no la terminó de cargar.' : 'Agregale días y ejercicios desde Editar.'} />
+              <Vacio titulo="La rutina no tiene días" texto={puedeCambiar(vista, activa) ? 'Agregale días y ejercicios desde Editar.' : 'Tu profe todavía no la terminó de cargar.'} />
             ) : (
               <ul className="space-y-2">
                 {activa.dias.map((d) => {
@@ -130,7 +139,7 @@ export default function AlumnoPage() {
                         <div className="min-w-0 flex-1">
                           {leToca && (
                             <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-acento">
-                              {enSala?.diaId === d.id ? 'Entrenando ahora' : 'Le toca hoy'}
+                              {enSala?.diaId === d.id ? 'Entrenando ahora' : suya ? 'Te toca hoy' : 'Le toca hoy'}
                             </p>
                           )}
                           <p className="truncate text-lg font-semibold">{d.nombre}</p>
@@ -154,13 +163,8 @@ export default function AlumnoPage() {
               </ul>
             )}
           </section>
-        ) : esAlumno ? (
-          <Vacio titulo="Todavía no tenés rutina" texto="Cuando tu profe te la cargue, aparece acá sola." />
         ) : (
-          <Vacio
-            titulo={anteriores.length ? 'No tiene una rutina activa' : 'Todavía no tiene rutina'}
-            texto={anteriores.length ? 'Creá una nueva o volvé a usar una del historial.' : 'Pegá la rutina como la escribís en WhatsApp o cargala a mano.'}
-          >
+          <Vacio {...sinRutina(vista, anteriores.length > 0)}>
             <Link
               to={`/alumno/${alumno.id}/nueva-rutina`}
               className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
@@ -172,14 +176,14 @@ export default function AlumnoPage() {
 
         {/* Sin rutina activa, "Crear rutina" ya está arriba. Progreso sigue a mano si quedó algo anotado. */}
         {(activa || anteriores.length > 0 || (registros?.length ?? 0) > 0) && (
-          <div className={cx('mt-4 grid gap-2', activa && !esAlumno && 'grid-cols-2')}>
+          <div className={cx('mt-4 grid gap-2', activa && 'grid-cols-2')}>
             <Link
               to={`/alumno/${alumno.id}/progreso`}
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sup-2 font-semibold active:brightness-95"
             >
               <TrendingUp className="h-5 w-5 text-acento" /> Progreso
             </Link>
-            {activa && !esAlumno && (
+            {activa && (
               <Link
                 to={`/alumno/${alumno.id}/nueva-rutina`}
                 className="flex h-12 items-center justify-center gap-2 rounded-xl bg-sup-2 font-semibold active:brightness-95"
@@ -201,14 +205,18 @@ export default function AlumnoPage() {
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Historial de rutinas</h2>
             <ul className="divide-y divide-borde overflow-hidden rounded-2xl border border-borde bg-sup">
               {anteriores.map((r) => {
-                // El profe la abre para editarla o volver a usarla; el alumno, para ver lo que hizo.
-                const destino = esAlumno ? rutaHistorial(alumno.id, r, registros ?? [], hoyISO) : `/alumno/${alumno.id}/rutina/${r.id}`
+                // El profe la abre para editarla o volver a usarla; su dueño, para ver lo que hizo (desde ahí también la vuelve a usar).
+                const editor = `/alumno/${alumno.id}/rutina/${r.id}`
+                const destino = suya ? (rutaHistorial(alumno.id, r, registros ?? [], hoyISO) ?? (puedeCambiar(vista, r) ? editor : null)) : editor
                 const contenido = (
                   <>
                     <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{r.nombre}</p>
-                      <p className="truncate text-xs text-texto-3">{textoHistorial(r, registros ?? [])}</p>
+                      <p className="text-xs text-texto-3">
+                        {textoHistorial(r, registros ?? [])}
+                        {quienLaCargo(r)}
+                      </p>
                     </div>
                   </>
                 )
@@ -230,18 +238,27 @@ export default function AlumnoPage() {
         )}
       </Pagina>
 
-      {!esAlumno && <EditarAlumno alumno={alumno} abierto={editando} onCerrar={() => setEditando(false)} />}
+      {!esAlumno && <EditarAlumno alumno={alumno} suya={suya} abierto={editando} onCerrar={() => setEditando(false)} />}
       <HojaCodigo
         abierta={hojaLink}
         onCerrar={() => setHojaLink(false)}
         titulo={`Link de ${alumno.nombre}`}
-        explicacion={`Con este link ${alumno.nombre} instala la app y ve solo su rutina. Lo que anote te llega a vos, y lo que cambies le llega solo. Sirve para todos sus dispositivos.`}
+        explicacion={`Con este link ${alumno.nombre} instala la app y ve solo su rutina. Lo que anote te llega a vos, y lo que cambies le llega solo. Si quiere, puede cargar una rutina propia: también la ves acá. Sirve para todos sus dispositivos.`}
         invitacion={invitacion}
         textoAlCompartir={`${alumno.nombre}, tu rutina del gimnasio en la app:`}
         onCambiar={() => void abrirLink(true)}
       />
     </>
   )
+}
+
+function sinRutina(vista: Vista, hayAnteriores: boolean): { titulo: string; texto: string } {
+  const suya = vista !== 'profe'
+  if (hayAnteriores) return { titulo: suya ? 'No estás usando ninguna rutina' : 'No tiene una rutina activa', texto: 'Creá una nueva o volvé a usar una del historial.' }
+  const titulo = suya ? 'Todavía no tenés rutina' : 'Todavía no tiene rutina'
+  if (vista === 'alumno') return { titulo, texto: 'Cuando tu profe te la arme, aparece acá sola. Si querés, podés cargar una vos.' }
+  if (vista === 'solo') return { titulo, texto: 'Pegala como la tengas escrita (WhatsApp, una nota) o cargala a mano.' }
+  return { titulo, texto: 'Pegá la rutina como la escribís en WhatsApp o cargala a mano.' }
 }
 
 /** Una rutina anterior se abre en el día y la fecha de la última vez que se hizo. */
@@ -259,20 +276,24 @@ function textoHistorial(rutina: Rutina, registros: Registro[]): string {
   return `${cuando} · ${entrenamientos} ${entrenamientos === 1 ? 'entrenamiento' : 'entrenamientos'}`
 }
 
-function EditarAlumno({ alumno, abierto, onCerrar }: { alumno: Alumno; abierto: boolean; onCerrar: () => void }) {
+function EditarAlumno({ alumno, suya, abierto, onCerrar }: { alumno: Alumno; suya: boolean; abierto: boolean; onCerrar: () => void }) {
   const volver = useVolver()
   const [confirmarBorrado, setConfirmarBorrado] = useState(false)
 
   return (
     <>
-      <Hoja abierta={abierto} onCerrar={onCerrar} titulo="Editar alumno">
+      <Hoja abierta={abierto} onCerrar={onCerrar} titulo={suya ? 'Tus datos' : 'Editar alumno'}>
         <FormAlumno
           alumno={alumno}
           onCerrar={onCerrar}
-          onBorrar={() => {
-            onCerrar()
-            setConfirmarBorrado(true)
-          }}
+          onBorrar={
+            suya
+              ? undefined
+              : () => {
+                  onCerrar()
+                  setConfirmarBorrado(true)
+                }
+          }
         />
       </Hoja>
 
@@ -297,7 +318,7 @@ function EditarAlumno({ alumno, abierto, onCerrar }: { alumno: Alumno; abierto: 
 }
 
 // La Hoja monta el contenido al abrirse, así el formulario arranca con los datos actuales.
-function FormAlumno({ alumno, onCerrar, onBorrar }: { alumno: Alumno; onCerrar: () => void; onBorrar: () => void }) {
+function FormAlumno({ alumno, onCerrar, onBorrar }: { alumno: Alumno; onCerrar: () => void; onBorrar: (() => void) | undefined }) {
   const [nombre, setNombre] = useState(alumno.nombre)
   const [notas, setNotas] = useState(alumno.notas)
 
@@ -336,9 +357,11 @@ function FormAlumno({ alumno, onCerrar, onBorrar }: { alumno: Alumno; onCerrar: 
           Guardar
         </Boton>
       </div>
-      <Boton variante="fantasma" className="w-full text-peligro active:bg-peligro-suave" onClick={onBorrar}>
-        Borrar alumno
-      </Boton>
+      {onBorrar && (
+        <Boton variante="fantasma" className="w-full text-peligro active:bg-peligro-suave" onClick={onBorrar}>
+          Borrar alumno
+        </Boton>
+      )}
     </form>
   )
 }

@@ -1,7 +1,7 @@
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Alumno, Registro } from '../../src/lib/tipos'
-import { formatearLlave, sellarCambios, vaciarRegistro, type DispositivoConectado, type RespuestaAlta, type FilaAlumno, type FilaRegistro, type RespuestaInvitacion, type RespuestaSincronizar, type RespuestaVincular, type Yo } from '../../src/lib/protocolo'
+import { formatearLlave, fusionarAlumnos, fusionarDelAlumno, mismoAlumno, sellarCambios, sellarRutinas, vaciarRegistro, type DispositivoConectado, type RespuestaAlta, type FilaAlumno, type FilaRegistro, type RespuestaInvitacion, type RespuestaSincronizar, type RespuestaVincular, type Yo } from '../../src/lib/protocolo'
 import { Base, POR_PAGINA, VENCE_ALTA, VENCE_OTRO_DISPOSITIVO, type Sql, type Valor } from './base'
 import { atender } from './http'
 import { describirDispositivo } from './dispositivo'
@@ -319,12 +319,16 @@ describe('alumno', () => {
     expect(r.registros.map((f) => [f.fecha, f.registro?.pesos])).toEqual([['2026-11-26', [50, 52]]])
   })
 
-  it('no puede cambiar la rutina: se le devuelve la del servidor', async () => {
+  it('no puede cambiar la rutina del profe ni sus datos: se le devuelve lo del servidor', async () => {
     const { juan } = await gimnasio()
     const { alumnos } = await juan.todo()
     const cambiado = { ...alumno('juan', 'Juan'), nombre: 'Hackeado', actualizado: reloj + 99 }
+    cambiado.rutinas[0].nombre = 'Otra'
+    cambiado.rutinas[0].actualizado = reloj + 99
     const r = await juan.sinc([filaAlumno(cambiado, alumnos[0].v)])
-    expect(r.alumnos.map((a) => a.alumno?.nombre)).toEqual(['Juan'])
+    expect(r.alumnos.map((a) => [a.alumno?.nombre, a.alumno?.rutinas[0].nombre])).toEqual([['Juan', 'Rutina']])
+    const sinRutinas = await juan.sinc([filaAlumno({ ...cambiado, rutinas: [] }, alumnos[0].v)])
+    expect(sinRutinas.alumnos[0].alumno?.rutinas.map((x) => x.id)).toEqual(['rut-juan'])
   })
 
   it('no puede anotar en otro alumno', async () => {
@@ -469,5 +473,223 @@ describe('describirDispositivo', () => {
     expect(describirDispositivo('Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36')).toBe('Android · Samsung Internet')
     expect(describirDispositivo('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15')).toBe('Mac · Safari')
     expect(describirDispositivo('')).toBe('Otro')
+  })
+})
+
+describe('rutinas que carga el alumno', () => {
+  /** Un dispositivo como la app: guarda la ficha de Juan, la cambia con o sin señal y después sincroniza. */
+  class Telefono {
+    ficha: Alumno | null = null
+    v: number | undefined
+    pendiente = false
+    readonly d: Dispositivo
+    readonly rol: 'profe' | 'alumno'
+    constructor(d: Dispositivo, rol: 'profe' | 'alumno') {
+      this.d = d
+      this.rol = rol
+    }
+    /** `sinFechas`: una versión anterior de la app, que no le pone fecha a cada rutina. */
+    cambiar(cuando: number, cambio: (a: Alumno) => void, sinFechas = false): void {
+      const copia = structuredClone(this.ficha!)
+      cambio(copia)
+      copia.actualizado = cuando
+      this.ficha = sinFechas ? copia : sellarRutinas(this.ficha!, copia, cuando)
+      this.pendiente = true
+    }
+    /** `mientras`: algo que se toca acá con el pedido en viaje. */
+    async sincronizar(mientras?: () => void): Promise<void> {
+      const envio = this.pendiente && this.ficha ? [filaAlumno(this.ficha, this.v)] : []
+      this.pendiente = false
+      const r = await this.d.sinc(envio)
+      mientras?.()
+      for (const f of r.alumnos.filter((a) => a.id === 'juan')) {
+        this.v = f.v
+        if (this.pendiente && f.alumno && this.ficha) {
+          const junto = this.rol === 'alumno' ? fusionarDelAlumno(f.alumno, this.ficha) : fusionarAlumnos(f.alumno, this.ficha)
+          this.pendiente = !mismoAlumno(junto, f.alumno)
+          this.ficha = junto
+        } else this.ficha = f.alumno
+      }
+    }
+    get rutinas(): string[] {
+      return this.ficha!.rutinas.map((r) => `${r.nombre}${r.activa ? '*' : ''}`)
+    }
+  }
+
+  const usar = (id: string) => (a: Alumno) => a.rutinas.forEach((r) => (r.activa = r.id === id))
+  const cargar = (id: string, delAlumno: boolean) => (a: Alumno) => {
+    for (const r of a.rutinas) r.activa = false
+    a.rutinas.unshift({ id, nombre: id, creada: HOY, activa: true, dias: [], ...(delAlumno ? { delAlumno: true as const } : {}) })
+  }
+  const borrar = (id: string) => (a: Alumno) => {
+    a.rutinas = a.rutinas.filter((r) => r.id !== id)
+  }
+
+  async function conJuan() {
+    const p = await profe()
+    await p.sinc([filaAlumno({ ...alumno('juan', 'Juan'), notas: 'Rodilla' })])
+    const tel = new Telefono(p, 'profe')
+    p.desde = 0
+    await tel.sincronizar()
+    const juan = new Telefono(await Dispositivo.conCodigo(await p.codigo('juan')), 'alumno')
+    await juan.sincronizar()
+    const pc = new Telefono(await Dispositivo.conCodigo(await p.codigo()), 'profe')
+    await pc.sincronizar()
+    return { tel, pc, juan }
+  }
+
+  it('queda en uso, la del profe pasa al historial y el profe la ve', async () => {
+    const { tel, juan } = await conJuan()
+    juan.cambiar(reloj + 10, cargar('La mía', true))
+    await juan.sincronizar()
+    await tel.sincronizar()
+    expect(tel.rutinas).toEqual(['La mía*', 'Rutina'])
+    expect(tel.ficha!.rutinas[0].delAlumno).toBe(true)
+    expect(tel.ficha!.notas).toBe('Rodilla')
+    expect(juan.ficha!.notas).toBe('')
+  })
+
+  it('cambia y borra la suya, y vuelve a usar la del profe', async () => {
+    const { tel, juan } = await conJuan()
+    juan.cambiar(reloj + 10, cargar('La mía', true))
+    await juan.sincronizar()
+    juan.cambiar(reloj + 20, (a) => (a.rutinas[0].nombre = 'La mía 2'))
+    juan.cambiar(reloj + 30, usar('rut-juan'))
+    await juan.sincronizar()
+    await tel.sincronizar()
+    expect(tel.rutinas).toEqual(['La mía 2', 'Rutina*'])
+    juan.cambiar(reloj + 40, borrar('La mía'))
+    await juan.sincronizar()
+    await tel.sincronizar()
+    expect(tel.rutinas).toEqual(['Rutina*'])
+  })
+
+  it('el profe la corrige o la borra', async () => {
+    const { tel, juan } = await conJuan()
+    juan.cambiar(reloj + 10, cargar('La mía', true))
+    await juan.sincronizar()
+    await tel.sincronizar()
+    // Con el reloj del profe atrasado, igual vale: la cambió mirando la del alumno.
+    tel.cambiar(reloj + 1, (a) => (a.rutinas[0].nombre = 'Corregida'))
+    await tel.sincronizar()
+    await juan.sincronizar()
+    expect(juan.rutinas).toEqual(['Corregida*', 'Rutina'])
+    tel.cambiar(reloj + 2, borrar('La mía'))
+    await tel.sincronizar()
+    await juan.sincronizar()
+    expect(juan.rutinas).toEqual(['Rutina'])
+  })
+
+  it.each([false, true])('el profe cambia algo sin haber visto lo del alumno: quedan las dos cosas (app anterior: %s)', async (sinFechas) => {
+    const { tel, juan } = await conJuan()
+    tel.cambiar(
+      reloj + 5,
+      (a) => {
+        a.notas = 'Rodilla y hombro'
+        a.rutinas[0].nombre = 'Rutina corregida'
+      },
+      sinFechas,
+    )
+    juan.cambiar(reloj + 10, cargar('La mía', true))
+    await juan.sincronizar()
+    await tel.sincronizar()
+    await juan.sincronizar()
+    expect(tel.rutinas).toEqual(['La mía*', 'Rutina corregida'])
+    expect(tel.ficha!.notas).toBe('Rodilla y hombro')
+    expect(juan.rutinas).toEqual(tel.rutinas)
+  })
+
+  it('lo que el profe borró o corrigió con una app anterior no vuelve atrás desde otro teléfono', async () => {
+    const { tel, pc, juan } = await conJuan()
+    tel.cambiar(reloj + 5, cargar('Nueva', false), true)
+    await tel.sincronizar()
+    await pc.sincronizar()
+    tel.cambiar(reloj + 6, borrar('rut-juan'), true)
+    tel.cambiar(reloj + 7, (a) => (a.rutinas[0].nombre = 'Nueva corregida'), true)
+    await tel.sincronizar()
+    // Los otros dos todavía tenían las de antes.
+    pc.cambiar(reloj + 20, (a) => (a.notas = 'Hombro'))
+    juan.cambiar(reloj + 30, cargar('La mía', true))
+    await pc.sincronizar()
+    await juan.sincronizar()
+    await tel.sincronizar()
+    expect(tel.rutinas).toEqual(['La mía*', 'Nueva corregida'])
+    expect(tel.ficha!.notas).toBe('Hombro')
+  })
+
+  it('el profe borra al alumno sin haber visto lo último que cargó: se borra igual', async () => {
+    const { tel, juan } = await conJuan()
+    juan.cambiar(reloj + 50, cargar('La mía', true))
+    await juan.sincronizar()
+    reloj += 20
+    const r = await tel.d.sinc([{ id: 'juan', v: tel.v, actualizado: reloj, baja: reloj, alumno: null }])
+    expect(r.alumnos.at(-1)!.baja).toBe(reloj)
+    expect((await pedir('/sincronizar', { token: juan.d.token, desde: 0 })).estado).toBe(401)
+  })
+
+  it('una ficha enorme no entra', async () => {
+    const { juan } = await conJuan()
+    juan.cambiar(reloj + 10, cargar('x'.repeat(600_000), true))
+    await juan.sincronizar()
+    expect(juan.rutinas).toEqual(['Rutina*'])
+  })
+
+  it('profe, compu y alumno cambiando a la vez y sin señal: nadie pisa a nadie y terminan iguales', async () => {
+    for (let semilla = 1; semilla <= 150; semilla++) {
+      let x = semilla * 7919
+      const azar = (n: number) => {
+        x = (x * 1103515245 + 12345) % 2147483648
+        return Math.floor((x / 2147483648) * n)
+      }
+      base = new Base(new SqlPrueba(new SQL.Database()), () => reloj)
+      base.migrar()
+      const { tel, pc, juan } = await conJuan()
+      const todos = [tel, pc, juan]
+      const creadas = new Set(['rut-juan'])
+      const borradas = new Set<string>()
+      const delAlumno = new Set<string>()
+      let n = 0
+
+      const tocarAlgo = (t: Telefono) => {
+        // Cada teléfono con su reloj: hasta 5 segundos de diferencia.
+        const cuando = reloj + ++n * 1000 + azar(5000)
+        const esDelAlumno = t.rol === 'alumno'
+        const cambiables = t.ficha!.rutinas.filter((r) => !esDelAlumno || r.delAlumno)
+        const elegida = cambiables[azar(cambiables.length)]
+        const que = azar(4)
+        if (que === 0 || !elegida) {
+          const id = `r${n}`
+          creadas.add(id)
+          if (esDelAlumno) delAlumno.add(id)
+          t.cambiar(cuando, cargar(id, esDelAlumno))
+        } else if (que === 1) t.cambiar(cuando, (a) => (a.rutinas.find((r) => r.id === elegida.id)!.nombre = `${t.rol}-${n}`))
+        else if (que === 2) t.cambiar(cuando, usar(t.ficha!.rutinas[azar(t.ficha!.rutinas.length)].id))
+        else {
+          borradas.add(elegida.id)
+          t.cambiar(cuando, borrar(elegida.id))
+        }
+      }
+
+      for (let paso = 0; paso < 25; paso++) {
+        const t = todos[azar(3)]
+        if (azar(3) > 0) tocarAlgo(t)
+        else await t.sincronizar(azar(4) === 0 ? () => tocarAlgo(t) : undefined)
+      }
+      for (let vuelta = 0; vuelta < 3; vuelta++) for (const t of todos) await t.sincronizar()
+
+      const caso = `semilla ${semilla}`
+      const huella = (t: Telefono) => ({ ...t.ficha!, notas: '' })
+      expect(mismoAlumno(huella(tel), huella(pc)), caso).toBe(true)
+      expect(mismoAlumno(huella(tel), huella(juan)), caso).toBe(true)
+      expect(tel.ficha!.notas, caso).toBe('Rodilla')
+      expect(tel.ficha!.rutinas.filter((r) => r.activa).length, caso).toBeLessThanOrEqual(1)
+      const quedan = new Set(tel.ficha!.rutinas.map((r) => r.id))
+      // Solo falta lo que alguien borró, y cada rutina sigue siendo de quien la cargó.
+      for (const id of creadas) if (!borradas.has(id)) expect(quedan.has(id), `${caso}: falta ${id}`).toBe(true)
+      for (const r of tel.ficha!.rutinas) {
+        expect(!!r.delAlumno, `${caso}: ${r.id}`).toBe(delAlumno.has(r.id))
+        if (!r.delAlumno) expect(r.nombre.startsWith('alumno-'), `${caso}: ${r.id}`).toBe(false)
+      }
+    }
   })
 })

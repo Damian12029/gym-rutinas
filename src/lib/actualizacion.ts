@@ -1,6 +1,7 @@
 // Con una versión nueva publicada, el service worker la instala solo, pero recargar
 // en medio de una carga borraría lo que todavía no se guardó (un texto pegado, una
-// hoja abierta). Se espera a estar en la lista de alumnos, sin diálogos abiertos.
+// hoja abierta). Se espera a estar en la lista de alumnos o en una ficha (el inicio de quien ve
+// solo lo suyo), sin diálogos abiertos.
 
 let pendiente = false
 let recargarDondeSea = false
@@ -14,7 +15,7 @@ export function marcarVersionNueva(): void {
 
 export function recargarSiSeguro(): void {
   if (!pendiente) return
-  const enInicio = location.hash === '' || location.hash === '#' || location.hash === '#/'
+  const enInicio = /^(#\/?)?$|^#\/alumno\/[^/]+$/.test(location.hash)
   if (recargarDondeSea || (enInicio && !document.querySelector('dialog[open]'))) location.reload()
 }
 

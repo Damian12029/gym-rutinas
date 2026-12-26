@@ -8,6 +8,7 @@ import { avisar, avisarError } from '../lib/aviso'
 import type { Dia } from '../lib/tipos'
 import { pantallasDebajoCon } from '../lib/navegacion'
 import { fechaCorta, hoy, nombreMes } from '../lib/util'
+import { useVista } from '../lib/vista'
 import { BarraInferior, Boton, Campo, Cargando, Encabezado, NoEncontrado, Pagina, claseInput, cx, useReemplazarPila } from '../componentes/ui'
 
 type Modo = 'pegar' | 'copiar' | 'vacia'
@@ -24,6 +25,7 @@ export default function NuevaRutina() {
   const reemplazarPila = useReemplazarPila()
   const alumno = useAlumno(alumnoId)
   const alumnos = useAlumnos()
+  const vista = useVista()
   const [modo, setModo] = useState<Modo>('pegar')
   const [nombre, setNombre] = useState<string | null>(null)
   const [texto, setTexto] = useState('')
@@ -44,8 +46,13 @@ export default function NuevaRutina() {
   )
   const copiada = rutinasParaCopiar.find((x) => x.clave === origen)
 
-  if (alumno === undefined || alumnos === undefined) return <Cargando />
+  if (alumno === undefined || alumnos === undefined || !vista) return <Cargando />
   if (!alumno) return <NoEncontrado texto="Ese alumno no existe o se borró." />
+
+  const suya = vista !== 'profe'
+  /** De quién es cada rutina para copiar. Sin profe son todas de uno: no hace falta decirlo. */
+  const deQuien = (x: (typeof rutinasParaCopiar)[number]) =>
+    vista === 'solo' ? '' : vista === 'alumno' ? (x.rutina.delAlumno ? 'La cargaste vos · ' : 'De tu profe · ') : `${x.esteAlumno ? 'De este alumno' : x.alumno} · `
 
   const nombrePorDefecto =
     modo === 'pegar' && parseo.titulo ? parseo.titulo : modo === 'copiar' && copiada ? copiada.rutina.nombre : `Rutina ${nombreMes(hoy())}`
@@ -62,7 +69,7 @@ export default function NuevaRutina() {
     if (modo === 'copiar' && copiada) dias = clonarDias(copiada.rutina.dias)
     setCreando(true)
     try {
-      const id = await crearRutina(alumno.id, nombreFinal, dias)
+      const id = await crearRutina(alumno.id, nombreFinal, dias, { delAlumno: vista === 'alumno' })
       avisar('Rutina creada')
       // Las pantallas de la rutina vieja que quedaron abajo (el día, el editor) salen de la
       // pila: "atrás" no tiene que volver a ellas. Queda la ficha, con la nueva arriba y la
@@ -137,7 +144,8 @@ export default function NuevaRutina() {
               className={cx(claseInput, 'leading-snug')}
             />
             <p className="mt-1 text-xs text-texto-3">
-              Pegala como la mandás por WhatsApp: cada "Día" arma un día y cada renglón es un ejercicio. Después la podés corregir.
+              {suya ? 'Pegala como la tengas escrita (WhatsApp, una nota)' : 'Pegala como la mandás por WhatsApp'}: cada "Día" arma un día y cada renglón es un
+              ejercicio. Después la podés corregir.
             </p>
 
             {texto.trim() && (
@@ -176,8 +184,8 @@ export default function NuevaRutina() {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium">{x.rutina.nombre}</span>
                           <span className="block truncate text-xs text-texto-3">
-                            {x.esteAlumno ? 'De este alumno' : x.alumno} · {x.rutina.dias.length} {x.rutina.dias.length === 1 ? 'día' : 'días'} ·{' '}
-                            {fechaCorta(x.rutina.creada)}
+                            {deQuien(x)}
+                            {x.rutina.dias.length} {x.rutina.dias.length === 1 ? 'día' : 'días'} · {fechaCorta(x.rutina.creada)}
                           </span>
                         </span>
                       </label>
@@ -202,10 +210,13 @@ export default function NuevaRutina() {
 
         {alumno.rutinas.some((r) => r.activa) && (
           <p className="mt-4 text-xs text-texto-3">
-            La rutina actual pasa al historial de rutinas, en la ficha del alumno. Lo anotado se conserva y el progreso sigue sumando si el ejercicio se llama
-            igual.
+            {suya
+              ? 'La rutina que usás ahora pasa a tu historial y podés volver a usarla cuando quieras.'
+              : 'La rutina actual pasa al historial de rutinas, en la ficha del alumno.'}{' '}
+            Lo anotado se conserva y el progreso sigue sumando si el ejercicio se llama igual.
           </p>
         )}
+        {vista === 'alumno' && <p className="mt-2 text-xs text-texto-3">Tu profe también la ve y la puede corregir.</p>}
       </Pagina>
 
       <BarraInferior>

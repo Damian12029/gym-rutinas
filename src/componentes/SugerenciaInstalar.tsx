@@ -38,7 +38,7 @@ function Compartir() {
  * antes de que se cargue nada. En Android, el botón reemplaza al cartel de Chrome.
  * El alumno conectado en Safari no pierde nada: el ícono entra con el código de su link.
  */
-export function SugerenciaInstalar({ hayAlumnos = false }: { hayAlumnos?: boolean }) {
+export function SugerenciaInstalar({ hayDatos }: { hayDatos: boolean }) {
   const puedeInstalar = usePuedeInstalar()
   const yo = useYo()
   const [oculta, setOculta] = useState(() => leerLocal(CLAVE_SIN_INSTALAR) === '1')
@@ -59,9 +59,9 @@ export function SugerenciaInstalar({ hayAlumnos = false }: { hayAlumnos?: boolea
           ) : ios ? (
             <>
               <p className="mt-1 text-texto-2">
-                En Safari <Compartir />. Hacelo antes de cargar alumnos: lo que cargues acá no pasa a la app instalada.
+                En Safari <Compartir />. Hacelo antes de empezar: lo que cargues acá no pasa a la app instalada.
               </p>
-              {hayAlumnos && (
+              {hayDatos && (
                 <p className="mt-1 text-texto-2">Para llevar lo que ya cargaste: Ajustes → Guardar copia, y en la app instalada, Ajustes → Restaurar.</p>
               )}
             </>

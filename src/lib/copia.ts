@@ -3,6 +3,8 @@ import type { Alumno, Registro } from './tipos'
 import { hoy } from './util'
 import { esObj, esTexto, leerAlumno, leerRegistro } from './validar'
 import { anotarAlumno, anotarRegistro } from './sincronizacion'
+import { fusionarAlumnos, mismoAlumno } from './protocolo'
+import { fichaPropia } from './vista'
 
 export interface Copia {
   app: 'gym-rutinas'
@@ -70,19 +72,41 @@ export function leerCopia(texto: string): Copia {
 }
 
 /**
- * Suma la copia a lo que ya hay. Si algo está en los dos lados, queda la versión
- * modificada más recientemente, así restaurar una copia vieja no pisa lo nuevo.
+ * Sin profe hay una sola ficha por teléfono. Si acá ya empezó una (p. ej. teléfono nuevo) y la
+ * copia trae la de antes, se juntan en la de acá: si no, quedarían como dos alumnos.
  */
-export async function restaurarCopia(copia: Copia): Promise<ResultadoRestauracion> {
+export function juntarFichaPropia(copia: Copia, deAca: Alumno[]): Copia {
+  const aca = fichaPropia(deAca)
+  const otra = fichaPropia(copia.alumnos)
+  if (!aca || !otra || aca.id === otra.id) return copia
+  const junto: Alumno = { ...fusionarAlumnos(aca, otra), id: aca.id, notas: aca.notas || otra.notas }
+  return {
+    ...copia,
+    alumnos: mismoAlumno(junto, aca) ? [] : [{ ...junto, actualizado: Math.max(Date.now(), aca.actualizado + 1) }],
+    registros: copia.registros.map((r) => ({ ...r, alumnoId: aca.id })),
+  }
+}
+
+/**
+ * Suma la copia a lo que ya hay. Si algo está en los dos lados (una rutina, lo anotado de un día),
+ * queda la versión modificada más recientemente, así restaurar una copia vieja no pisa lo nuevo.
+ */
+export async function restaurarCopia(archivo: Copia): Promise<ResultadoRestauracion> {
   const res: ResultadoRestauracion = { alumnosNuevos: 0, alumnosActualizados: 0, registrosNuevos: 0, registrosActualizados: 0 }
   await db.transaction('rw', db.alumnos, db.registros, db.pendientes, async () => {
-    const alumnosActuales = new Map((await db.alumnos.toArray()).map((a) => [a.id, a.actualizado]))
-    const alumnos = copia.alumnos.filter((a) => {
+    const deAca = await db.alumnos.toArray()
+    const copia = juntarFichaPropia(archivo, deAca)
+    const alumnosActuales = new Map(deAca.map((a) => [a.id, a]))
+    const alumnos = copia.alumnos.flatMap((a): Alumno[] => {
       const actual = alumnosActuales.get(a.id)
-      if (actual === undefined) res.alumnosNuevos++
-      else if (a.actualizado > actual) res.alumnosActualizados++
-      else return false
-      return true
+      if (!actual) {
+        res.alumnosNuevos++
+        return [a]
+      }
+      const junto = fusionarAlumnos(actual, a)
+      if (mismoAlumno(junto, actual)) return []
+      res.alumnosActualizados++
+      return [{ ...junto, v: actual.v }]
     })
     await db.alumnos.bulkPut(alumnos)
     for (const a of alumnos) await anotarAlumno(a.id)

@@ -10,12 +10,15 @@ export const esObj = (x: unknown): x is Obj => typeof x === 'object' && x !== nu
 export const esTexto = (x: unknown): x is string => typeof x === 'string'
 export const esNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 
+/** Un número disparatado de series trabaría la pantalla de anotar de quien abra la rutina. */
+const MAX_SERIES = 30
+
 function leerEjercicio(x: unknown): Ejercicio | null {
   if (!esObj(x) || !esTexto(x.id) || !esTexto(x.nombre) || !esNum(x.series)) return null
   return {
     id: x.id,
     nombre: x.nombre,
-    series: x.series,
+    series: Math.min(x.series, MAX_SERIES),
     reps: esTexto(x.reps) ? x.reps : '',
     descanso: esTexto(x.descanso) ? x.descanso : '',
     indicaciones: esTexto(x.indicaciones) ? x.indicaciones : '',
@@ -39,7 +42,13 @@ function leerRutina(x: unknown): Rutina | null {
     creada: esFechaISO(x.creada as string) ? (x.creada as string) : hoy(),
     activa: x.activa === true,
     dias: dias as Dia[],
+    ...(x.delAlumno === true ? { delAlumno: true as const } : {}),
+    ...(esNum(x.actualizado) ? { actualizado: x.actualizado } : {}),
   }
+}
+
+function leerBorradas(x: Obj): Record<string, number> {
+  return Object.fromEntries(Object.entries(x).filter((par): par is [string, number] => esNum(par[1])))
 }
 
 export function leerAlumno(x: unknown): Alumno | null {
@@ -53,6 +62,9 @@ export function leerAlumno(x: unknown): Alumno | null {
     rutinas: rutinas as Rutina[],
     creado: esNum(x.creado) ? x.creado : 0,
     actualizado: esNum(x.actualizado) ? x.actualizado : 0,
+    ...(esNum(x.cuandoActiva) ? { cuandoActiva: x.cuandoActiva } : {}),
+    ...(esObj(x.rutinasBorradas) ? { rutinasBorradas: leerBorradas(x.rutinasBorradas) } : {}),
+    ...(x.propia === true ? { propia: true as const } : {}),
   }
 }
 

@@ -19,7 +19,7 @@ function version(): string {
 const MANIFIESTO = {
   name: 'Rutinas del gimnasio',
   short_name: 'Rutinas',
-  description: 'Rutinas y progreso de los alumnos',
+  description: 'Tus rutinas del gimnasio, los pesos de cada serie y tu progreso',
   lang: 'es-AR',
   start_url: './',
   scope: './',

@@ -3,12 +3,13 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { Download, RefreshCw, Share2, Smartphone, Upload } from 'lucide-react'
 import { db, leerMeta } from '../lib/db'
 import { META_ULTIMA_COPIA, archivoDeCopia, armarCopia, leerCopia, marcarCopiaHecha, restaurarCopia, type Copia } from '../lib/copia'
-import { pedirPersistencia } from '../lib/datos'
+import { pedirPersistencia, usarParaMi } from '../lib/datos'
 import { avisar, avisarError } from '../lib/aviso'
 import { esIOS, estaInstalada, instalar, usePuedeInstalar } from '../lib/instalar'
 import { buscarActualizacion } from '../lib/actualizacion'
 import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
-import { Boton, Confirmar, Encabezado, Pagina } from '../componentes/ui'
+import { fichaPropia, useVista } from '../lib/vista'
+import { Boton, Confirmar, Encabezado, Pagina, cx } from '../componentes/ui'
 import { EnLineaAjustes } from '../componentes/EnLinea'
 import { API, useDiagnostico, useYo } from '../lib/sincronizacion'
 import { estadoVentanas, type EstadoVentanas } from '../lib/ventanas'
@@ -75,6 +76,8 @@ export default function Ajustes() {
     const [alumnos, registros] = await Promise.all([db.alumnos.count(), db.registros.count()])
     return { alumnos, registros }
   })
+  const primeros = useLiveQuery(() => db.alumnos.limit(2).toArray())
+  const unico = primeros?.length === 1 ? primeros[0] : undefined
   const ultimaCopia = useLiveQuery(() => leerMeta(META_ULTIMA_COPIA))
   // persisted() no es de la base: se pregunta aparte, así las cantidades no esperan por él.
   const [persistenteAlAbrir, setPersistenteAlAbrir] = useState<boolean | null>(null)
@@ -91,6 +94,8 @@ export default function Ajustes() {
   }, [])
   const puedeInstalar = usePuedeInstalar()
   const yo = useYo()
+  const vista = useVista()
+  const suya = vista === 'alumno' || vista === 'solo'
   const archivo = useRef<HTMLInputElement>(null)
   const [aRestaurar, setARestaurar] = useState<Copia | null>(null)
   const [trabajando, setTrabajando] = useState(false)
@@ -206,6 +211,28 @@ export default function Ajustes() {
         </Seccion>
         )}
 
+        {yo === null && unico && (
+          <Seccion titulo="Cómo la usás">
+            <div role="radiogroup" aria-label="Cómo la usás" className="grid grid-cols-2 gap-1 rounded-xl bg-sup-2 p-1">
+              {([true, false] as const).map((propia) => (
+                <button
+                  key={String(propia)}
+                  type="button"
+                  role="radio"
+                  aria-checked={!!unico.propia === propia}
+                  onClick={() => void usarParaMi(unico.id, propia).catch(avisarError)}
+                  className={cx('h-10 rounded-lg text-sm font-semibold', !!unico.propia === propia ? 'bg-sup text-texto shadow-sm' : 'text-texto-2')}
+                >
+                  {propia ? 'Para mí' : 'Con alumnos'}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-texto-3">
+              {unico.propia ? 'La app abre directo en tus rutinas.' : `La app abre en la lista de alumnos. Si ${unico.nombre} sos vos, elegí "Para mí".`}
+            </p>
+          </Seccion>
+        )}
+
         <Seccion titulo="Instalar en el teléfono">
           {instalada ? (
             <p className="text-sm text-texto-2">La app ya está instalada. Se abre desde el ícono y funciona sin internet.</p>
@@ -232,8 +259,8 @@ export default function Ajustes() {
 
         <Seccion titulo="Datos">
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
-            <dt className="text-texto-2">Alumnos</dt>
-            <dd className="text-right font-semibold tabular-nums">{cantidades?.alumnos ?? '–'}</dd>
+            <dt className="text-texto-2">{suya ? 'Rutinas' : 'Alumnos'}</dt>
+            <dd className="text-right font-semibold tabular-nums">{(suya ? unico?.rutinas.length : cantidades?.alumnos) ?? '–'}</dd>
             <dt className="text-texto-2">Ejercicios anotados</dt>
             <dd className="text-right font-semibold tabular-nums">{cantidades?.registros ?? '–'}</dd>
             <dt className="text-texto-2">Protegidos de borrado automático</dt>
@@ -287,8 +314,9 @@ export default function Ajustes() {
         texto={
           aRestaurar && (
             <>
-              La copia {aRestaurar.exportado && `del ${fechaLarga(fechaISO(new Date(aRestaurar.exportado)))} `}tiene {aRestaurar.alumnos.length}{' '}
-              {aRestaurar.alumnos.length === 1 ? 'alumno' : 'alumnos'} y {aRestaurar.registros.length} ejercicios anotados. Se suma a lo que ya hay.
+              La copia {aRestaurar.exportado && `del ${fechaLarga(fechaISO(new Date(aRestaurar.exportado)))} `}tiene{' '}
+              {fichaPropia(aRestaurar.alumnos) ? 'tus rutinas' : `${aRestaurar.alumnos.length} ${aRestaurar.alumnos.length === 1 ? 'alumno' : 'alumnos'}`} y{' '}
+              {aRestaurar.registros.length} {aRestaurar.registros.length === 1 ? 'ejercicio anotado' : 'ejercicios anotados'}. Se suma a lo que ya hay.
             </>
           )
         }
@@ -298,12 +326,11 @@ export default function Ajustes() {
           if (!aRestaurar) return
           try {
             const r = await restaurarCopia(aRestaurar)
-            const cambios = r.alumnosNuevos + r.alumnosActualizados + r.registrosNuevos + r.registrosActualizados
-            avisar(
-              cambios === 0
-                ? 'No había nada nuevo en la copia'
-                : `Listo: ${r.alumnosNuevos + r.alumnosActualizados} alumnos y ${r.registrosNuevos + r.registrosActualizados} anotaciones restauradas`,
-            )
+            const alumnos = r.alumnosNuevos + r.alumnosActualizados
+            const anotaciones = r.registrosNuevos + r.registrosActualizados
+            if (alumnos + anotaciones === 0) avisar('No había nada nuevo en la copia')
+            else if (fichaPropia(aRestaurar.alumnos)) avisar('Listo: tus rutinas y lo anotado ya están acá')
+            else avisar(`Listo: ${alumnos} alumnos y ${anotaciones} anotaciones restauradas`)
           } catch (e) {
             avisarError(e)
           }

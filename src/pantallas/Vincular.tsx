@@ -8,6 +8,7 @@ import { esIOS, estaInstalada } from '../lib/instalar'
 import { codigoDelIcono, recordarCodigoParaInstalar } from '../lib/manifiesto'
 import { LARGO_CODIGO, formatearCodigo, normalizarCodigo, type Yo } from '../lib/protocolo'
 import { API, conectar, mensajeDeError, useYo, verCodigo } from '../lib/sincronizacion'
+import { useVista } from '../lib/vista'
 import { Boton, Campo, Encabezado, Pagina, Vacio, claseInput, useIrA } from '../componentes/ui'
 
 /**
@@ -27,6 +28,8 @@ function PantallaVincular() {
   const irA = useIrA()
   const yaConectado = useYo()
   const alumnosAca = useLiveQuery(() => db.alumnos.count())
+  /** Hasta acá la usó sin profe: lo cargado son sus rutinas. */
+  const veniaSolo = useVista() === 'solo'
   const [texto, setTexto] = useState(delLink ? formatearCodigo(delLink) : '')
   const [vista, setVista] = useState<{ codigo: string; yo: Yo } | null>(null)
   const [error, setError] = useState('')
@@ -101,12 +104,18 @@ function PantallaVincular() {
             )}
             {!!alumnosAca && vista.yo.rol === 'alumno' && (
               <p className="mt-3 rounded-xl bg-peligro-suave px-3 py-2 text-sm text-peligro">
-                Lo que hay cargado en este dispositivo ({alumnosAca} {alumnosAca === 1 ? 'alumno' : 'alumnos'}) se reemplaza por tu rutina.
+                {veniaSolo
+                  ? 'Las rutinas y los pesos que cargaste acá se reemplazan por los que tiene tu profe. Si los querés conservar, antes guardá una copia en Ajustes.'
+                  : `Lo que hay cargado en este dispositivo (${alumnosAca} ${alumnosAca === 1 ? 'alumno' : 'alumnos'}) se reemplaza por tu rutina.`}
               </p>
             )}
             {!!alumnosAca && vista.yo.rol === 'profe' && !yaConectado && (
               <p className="mt-3 rounded-xl bg-sup-2 px-3 py-2 text-sm text-texto-2">
-                Los {alumnosAca} {alumnosAca === 1 ? 'alumno que hay' : 'alumnos que hay'} en este dispositivo se suben y quedan junto con los demás.
+                {veniaSolo
+                  ? 'Tus rutinas se suben y quedás como un alumno más de la lista.'
+                  : alumnosAca === 1
+                    ? 'El alumno que hay en este dispositivo se sube y queda junto con los demás.'
+                    : `Los ${alumnosAca} alumnos que hay en este dispositivo se suben y quedan junto con los demás.`}
               </p>
             )}
             {enSafariDeIphone && (

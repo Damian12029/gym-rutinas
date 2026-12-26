@@ -1,22 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { ChevronRight, Plus, Search, Settings, ShieldAlert } from 'lucide-react'
+import { ChevronRight, Dumbbell, Link2, Plus, Search, Settings, Users } from 'lucide-react'
 import { crearAlumno } from '../lib/datos'
 import { diaQueLeToca, useAlumnos, useUltimosRegistros } from '../lib/consultas'
 import { useHoy } from '../lib/hooks'
 import { rutaSesion, useSala } from '../lib/sala'
-import { db, leerMeta } from '../lib/db'
-import { META_ULTIMA_COPIA } from '../lib/copia'
 import { avisarError } from '../lib/aviso'
 import { recargarSiSeguro } from '../lib/actualizacion'
-import { claveEjercicio, diasEntre, haceCuanto, hoy } from '../lib/util'
+import { claveEjercicio, haceCuanto } from '../lib/util'
+import { fichaPropia } from '../lib/vista'
 import { BarraInferior, Boton, Cargando, Encabezado, Hoja, Pagina, Vacio, claseInput } from '../componentes/ui'
 import { IndicadorSinc } from '../componentes/EnLinea'
 import { SugerenciaInstalar } from '../componentes/SugerenciaInstalar'
+import { AvisoCopia } from '../componentes/AvisoCopia'
 import { API, olvidarAvisoDesconectado, useConectado, useYo } from '../lib/sincronizacion'
-
-const DIAS_ENTRE_COPIAS = 7
 
 export default function Inicio() {
   const alumnos = useAlumnos()
@@ -25,8 +22,10 @@ export default function Inicio() {
   const hoyISO = useHoy()
   const [busqueda, setBusqueda] = useState('')
   const [nuevoAbierto, setNuevoAbierto] = useState(false)
+  const [paraMi, setParaMi] = useState(false)
   const conectado = useConectado()
   const yo = useYo()
+  const navigate = useNavigate()
 
   // Si hay una versión nueva esperando, este es el momento seguro para cargarla.
   useEffect(() => {
@@ -41,12 +40,18 @@ export default function Inicio() {
 
   // El alumno no tiene lista: su inicio es su propia ficha.
   if (yo?.rol === 'alumno' && yo.alumnoId) return <Navigate to={`/alumno/${yo.alumnoId}`} replace />
-  if (!alumnos || !filtrados) return <Cargando />
+  // Recién abierta por primera vez, tarda un instante en saberse si está conectada.
+  if (!alumnos || !filtrados || (yo === undefined && alumnos.length === 0)) return <Cargando />
+  // Sin profe pasa lo mismo: la app abre en sus rutinas.
+  const propia = yo === null ? fichaPropia(alumnos) : undefined
+  if (propia) return <Navigate to={`/alumno/${propia.id}`} replace />
+  /** Recién abierta y sin link: primero, para qué la va a usar. */
+  const primeraVez = yo === null && alumnos.length === 0
 
   return (
     <>
       <Encabezado
-        titulo="Alumnos"
+        titulo={primeraVez ? 'Rutinas' : 'Alumnos'}
         acciones={
           <>
           <IndicadorSinc />
@@ -61,7 +66,7 @@ export default function Inicio() {
         }
       />
       <Pagina conBarraInferior>
-        <SugerenciaInstalar hayAlumnos={alumnos.length > 0} />
+        <SugerenciaInstalar hayDatos={alumnos.length > 0} />
         {conectado?.desconectado && !yo && (
           <div className="mb-4 rounded-2xl border border-peligro/30 bg-peligro-suave px-4 py-3 text-sm">
             <p className="font-semibold text-peligro">Este dispositivo se desconectó</p>
@@ -83,18 +88,42 @@ export default function Inicio() {
         {/* Conectado, la copia está en línea: no hace falta insistir con la de archivo. */}
         {yo === null && <AvisoCopia />}
 
-        {alumnos.length === 0 ? (
+        {primeraVez ? (
+          <>
+            <h2 className="mb-3 text-base font-semibold">¿Cómo la vas a usar?</h2>
+            <div className="space-y-2">
+              <Opcion
+                icono={<Dumbbell className="h-5 w-5" />}
+                titulo="Para mí"
+                texto="Cargás tus rutinas, anotás los pesos y ves tu progreso."
+                onElegir={() => setParaMi(true)}
+              />
+              <Opcion
+                icono={<Users className="h-5 w-5" />}
+                titulo="Soy profe"
+                texto="Llevás las rutinas y los pesos de tus alumnos."
+                onElegir={() => setNuevoAbierto(true)}
+              />
+              {API && (
+                <Opcion
+                  icono={<Link2 className="h-5 w-5" />}
+                  titulo="¿Te pasaron un link o un código?"
+                  texto="Entrás con eso y aparece lo tuyo."
+                  onElegir={() => navigate('/vincular')}
+                />
+              )}
+            </div>
+            <Link to="/ajustes" className="mt-3 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
+              ¿Ya la usabas? Restaurá la copia de seguridad
+            </Link>
+          </>
+        ) : alumnos.length === 0 ? (
           <>
             <Vacio titulo="Todavía no hay alumnos" texto="Cargá el primero y después armale la rutina.">
               <Boton onClick={() => setNuevoAbierto(true)}>
                 <Plus className="h-5 w-5" /> Agregar alumno
               </Boton>
             </Vacio>
-            {API && yo === null && (
-              <Link to="/vincular" className="mt-3 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
-                ¿Te pasaron un link o un código? Conectate
-              </Link>
-            )}
             <Link to="/ajustes" className="mt-1 block rounded-xl px-2 py-3 text-center text-sm font-semibold text-acento active:bg-acento-suave">
               ¿Ya tenías alumnos cargados? Restaurá la copia de seguridad
             </Link>
@@ -164,7 +193,23 @@ export default function Inicio() {
       )}
 
       <NuevoAlumno abierto={nuevoAbierto} onCerrar={() => setNuevoAbierto(false)} />
+      <NuevoAlumno propia abierto={paraMi} onCerrar={() => setParaMi(false)} />
     </>
+  )
+}
+
+function Opcion({ icono, titulo, texto, onElegir }: { icono: ReactNode; titulo: string; texto: string; onElegir: () => void }) {
+  return (
+    <button type="button" onClick={onElegir} className="flex w-full items-center gap-3 rounded-2xl border border-borde bg-sup px-4 py-4 text-left active:bg-sup-2">
+      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-acento-suave text-acento">
+        {icono}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold">{titulo}</span>
+        <span className="block text-sm text-texto-3">{texto}</span>
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
+    </button>
   )
 }
 
@@ -182,7 +227,8 @@ function Inicial({ nombre }: { nombre: string }) {
   )
 }
 
-function NuevoAlumno({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => void }) {
+/** `propia`: la ficha es de quien está usando la app, sin profe. */
+function NuevoAlumno({ propia = false, abierto, onCerrar }: { propia?: boolean; abierto: boolean; onCerrar: () => void }) {
   const navigate = useNavigate()
   const [nombre, setNombre] = useState('')
   const [guardando, setGuardando] = useState(false)
@@ -191,9 +237,9 @@ function NuevoAlumno({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => 
     if (!nombre.trim()) return
     setGuardando(true)
     try {
-      const id = await crearAlumno(nombre)
+      const id = await crearAlumno(nombre, { propia })
       onCerrar()
-      navigate(`/alumno/${id}`)
+      navigate(`/alumno/${id}`, { replace: propia })
     } catch (e) {
       avisarError(e)
     } finally {
@@ -202,7 +248,7 @@ function NuevoAlumno({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => 
   }
 
   return (
-    <Hoja abierta={abierto} onCerrar={onCerrar} titulo="Nuevo alumno">
+    <Hoja abierta={abierto} onCerrar={onCerrar} titulo={propia ? '¿Cómo te llamás?' : 'Nuevo alumno'}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -213,8 +259,8 @@ function NuevoAlumno({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => 
           data-autofocus
           value={nombre}
           onChange={(e) => setNombre(e.target.value)}
-          placeholder="Nombre y apellido"
-          aria-label="Nombre y apellido"
+          placeholder={propia ? 'Tu nombre' : 'Nombre y apellido'}
+          aria-label={propia ? 'Tu nombre' : 'Nombre y apellido'}
           autoCapitalize="words"
           enterKeyHint="done"
           className={claseInput}
@@ -224,30 +270,10 @@ function NuevoAlumno({ abierto, onCerrar }: { abierto: boolean; onCerrar: () => 
             Cancelar
           </Boton>
           <Boton type="submit" className="flex-1" disabled={!nombre.trim()} cargando={guardando}>
-            Agregar
+            {propia ? 'Empezar' : 'Agregar'}
           </Boton>
         </div>
       </form>
     </Hoja>
-  )
-}
-
-/** Los datos viven solo en este teléfono: recordar la copia cada tanto. */
-function AvisoCopia() {
-  const estado = useLiveQuery(async () => {
-    const [ultima, registros] = await Promise.all([leerMeta(META_ULTIMA_COPIA), db.registros.count()])
-    return { ultima, registros }
-  })
-  if (!estado || estado.registros === 0) return null
-  if (estado.ultima && diasEntre(estado.ultima, hoy()) < DIAS_ENTRE_COPIAS) return null
-  return (
-    <Link to="/ajustes" className="mb-4 flex items-center gap-3 rounded-2xl bg-acento-suave px-4 py-3 text-sm active:brightness-95">
-      <ShieldAlert className="h-5 w-5 shrink-0 text-acento" />
-      <span className="flex-1">
-        <span className="font-semibold">Hacé una copia de seguridad.</span>{' '}
-        {estado.ultima ? `La última fue ${haceCuanto(estado.ultima)}.` : 'Todavía no hiciste ninguna.'}
-      </span>
-      <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
-    </Link>
   )
 }

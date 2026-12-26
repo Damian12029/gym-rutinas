@@ -24,6 +24,10 @@ export interface Rutina {
   creada: string
   activa: boolean
   dias: Dia[]
+  /** La cargó el alumno desde su app: la cambian él y el profe. Sin esto es del profe, y el alumno solo la usa. */
+  delAlumno?: true
+  /** Cuándo se tocó (ms). Si el profe y el alumno cambian rutinas a la vez, gana lo último rutina por rutina. */
+  actualizado?: number
 }
 
 export interface Alumno {
@@ -35,6 +39,12 @@ export interface Alumno {
   actualizado: number
   /** Versión del servidor de la que viene esta copia (solo si el dispositivo está conectado). */
   v?: number
+  /** Cuándo se eligió cuál es la rutina activa (ms). */
+  cuandoActiva?: number
+  /** Rutinas borradas y cuándo (ms): así no vuelven desde un teléfono que todavía las tiene. */
+  rutinasBorradas?: Record<string, number>
+  /** Es la ficha de quien usa la app sin profe (ver vista.ts). */
+  propia?: true
 }
 
 /** Lo anotado de un ejercicio en una fecha. Uno por (ejercicioId, fecha). */

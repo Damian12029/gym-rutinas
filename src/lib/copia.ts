@@ -2,7 +2,7 @@ import { db, escribirMeta } from './db'
 import type { Alumno, Registro } from './tipos'
 import { hoy } from './util'
 import { esObj, esTexto, leerAlumno, leerRegistro } from './validar'
-import { anotarAlumno, anotarRegistro } from './sincronizacion'
+import { anotarAlumno, anotarRegistro, bajarTodoDeNuevo } from './sincronizacion'
 import { fusionarAlumnos, mismoAlumno } from './protocolo'
 import { fichaPropia } from './vista'
 
@@ -90,10 +90,11 @@ export function juntarFichaPropia(copia: Copia, deAca: Alumno[]): Copia {
 /**
  * Suma la copia a lo que ya hay. Si algo está en los dos lados (una rutina, lo anotado de un día),
  * queda la versión modificada más recientemente, así restaurar una copia vieja no pisa lo nuevo.
+ * Lo que acá no estaba porque se había borrado vuelve en todos los dispositivos conectados.
  */
 export async function restaurarCopia(archivo: Copia): Promise<ResultadoRestauracion> {
   const res: ResultadoRestauracion = { alumnosNuevos: 0, alumnosActualizados: 0, registrosNuevos: 0, registrosActualizados: 0 }
-  await db.transaction('rw', db.alumnos, db.registros, db.pendientes, async () => {
+  await db.transaction('rw', db.alumnos, db.registros, db.pendientes, db.meta, async () => {
     const deAca = await db.alumnos.toArray()
     const copia = juntarFichaPropia(archivo, deAca)
     const alumnosActuales = new Map(deAca.map((a) => [a.id, a]))
@@ -109,7 +110,7 @@ export async function restaurarCopia(archivo: Copia): Promise<ResultadoRestaurac
       return [{ ...junto, v: actual.v }]
     })
     await db.alumnos.bulkPut(alumnos)
-    for (const a of alumnos) await anotarAlumno(a.id)
+    for (const a of alumnos) await anotarAlumno(a.id, !alumnosActuales.has(a.id))
 
     // Un registro por ejercicio y fecha: si la copia trae otro para el mismo día
     // (anotado en otro teléfono), gana el más reciente y el otro se borra.
@@ -120,13 +121,16 @@ export async function restaurarCopia(archivo: Copia): Promise<ResultadoRestaurac
       porEjercicioFecha.set(`${r.ejercicioId}|${r.fecha}`, r)
     }
     const aGuardar: Registro[] = []
+    const noEstaban = new Set<Registro>()
     const aBorrar: string[] = []
     for (const r of copia.registros) {
       const clave = `${r.ejercicioId}|${r.fecha}`
       const actual = porId.get(r.id) ?? porEjercicioFecha.get(clave)
       if (actual && r.actualizado <= actual.actualizado) continue
-      if (!actual) res.registrosNuevos++
-      else {
+      if (!actual) {
+        res.registrosNuevos++
+        noEstaban.add(r)
+      } else {
         res.registrosActualizados++
         if (actual.id !== r.id) aBorrar.push(actual.id)
       }
@@ -136,7 +140,8 @@ export async function restaurarCopia(archivo: Copia): Promise<ResultadoRestaurac
     }
     await db.registros.bulkDelete(aBorrar)
     await db.registros.bulkPut(aGuardar)
-    for (const r of aGuardar) await anotarRegistro(r)
+    for (const r of aGuardar) await anotarRegistro(r, noEstaban.has(r))
+    if (alumnos.length || aGuardar.length) await bajarTodoDeNuevo()
   })
   return res
 }

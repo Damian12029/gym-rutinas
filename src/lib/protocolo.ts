@@ -24,6 +24,11 @@ export interface FilaAlumno {
   actualizado: number
   baja: number | null
   alumno: Alumno | null
+  /**
+   * Volvió de una copia de seguridad en un dispositivo que no lo tenía. Sus fechas son las de la copia,
+   * más viejas que el borrado: sin esta marca, el servidor lo seguiría dando por borrado.
+   */
+  restaurado?: true
 }
 
 /**
@@ -38,6 +43,8 @@ export interface FilaRegistro {
   actualizado: number
   baja: number | null
   registro: Registro | null
+  /** Volvió de una copia de seguridad (ver FilaAlumno). */
+  restaurado?: true
 }
 
 /**

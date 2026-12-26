@@ -168,6 +168,7 @@ interface EntradaAlumno {
   actualizado: number
   baja: number | null
   alumno: Alumno | null
+  restaurado: boolean
 }
 
 interface EntradaRegistro {
@@ -177,6 +178,7 @@ interface EntradaRegistro {
   actualizado: number
   baja: number | null
   registro: Registro | null
+  restaurado: boolean
 }
 
 export class Base {
@@ -241,15 +243,21 @@ export class Base {
 
   /** El dispositivo que pide, si sigue conectado. El último uso se anota como mucho una vez por hora. */
   autenticar(tokenHash: string): Acceso {
-    return this.sql.transaccion(() => {
+    const acceso = this.sql.transaccion((): Acceso | null => {
       const [a] = this.sql.filas<AccesoBD>(`SELECT * FROM accesos WHERE token_hash = ?`, tokenHash)
       const ahora = this.ahora()
       if (!a) throw new ErrorPedido(401, 'Este dispositivo no está conectado. Entrá de nuevo con tu link.', 'desconocido')
-      if (a.baja != null) throw new ErrorPedido(401, 'Este dispositivo fue desconectado.', 'desconectado')
+      if (a.baja != null) {
+        // Al enterarse borra lo que tiene y olvida su token: si después el alumno vuelve, este acceso ya no es de nadie.
+        this.sql.ejecutar(`UPDATE accesos SET baja = ? WHERE id = ?`, ahora, a.id)
+        return null
+      }
       if (ahora - a.usado > SIN_USO_MAXIMO) throw new ErrorPedido(401, 'Este dispositivo se desconectó por no usarse en un año. Entrá de nuevo con tu link.', 'vencido')
       if (ahora - a.usado > HORA) this.sql.ejecutar(`UPDATE accesos SET usado = ? WHERE id = ?`, ahora, a.id)
       return { id: a.id, tokenHash, rol: a.rol, alumnoId: a.alumno_id }
     })
+    if (!acceso) throw new ErrorPedido(401, 'Este dispositivo fue desconectado.', 'desconectado')
+    return acceso
   }
 
   salir(acceso: Acceso): void {
@@ -397,10 +405,15 @@ export class Base {
       if (directo || !mismoAlumno(alumno, actual)) this.guardarAlumno(f.id, alumno, actualizado, null, siguiente())
       return
     }
-    // Uno de los dos es un borrado: gana el más nuevo.
-    if (!directo && f.actualizado <= cur.actualizado) return
-    this.guardarAlumno(f.id, f.alumno, actualizado, f.baja, siguiente())
+    // Uno de los dos es un borrado: gana el más nuevo, o lo que se trajo a propósito de una copia de seguridad.
+    if (!directo && !f.restaurado && f.actualizado <= cur.actualizado) {
+      if (f.baja != null && cur.baja == null) this.mandarDeNuevo(f.id, siguiente)
+      return
+    }
+    // Restaurar cuenta como recién cambiado: no le gana un borrado de antes que otro dispositivo suba después.
+    this.guardarAlumno(f.id, f.alumno, f.restaurado ? Math.max(actualizado, this.ahora()) : actualizado, f.baja, siguiente())
     if (f.baja != null && cur.baja == null) this.darDeBajaLoDelAlumno(f.id, actualizado, siguiente)
+    if (f.baja == null) this.reconectarAlAlumno(f.id)
   }
 
   /** Lo que cambió el alumno en sus rutinas. False si no quedó nada para guardar. */
@@ -428,7 +441,8 @@ export class Base {
     if (entrante && f.baja != null && !estaVacio(entrante)) entrante = vaciarRegistro(entrante, f.baja)
     if (!entrante && actual) entrante = vaciarRegistro(actual, f.actualizado)
     if (!entrante) return
-    if (!actual || !cur) {
+    // Lo que volvió de una copia de seguridad entra tal cual, como si no se hubiera borrado.
+    if (!actual || !cur || (f.restaurado && cur.baja != null)) {
       if (!estaVacio(entrante)) this.guardarRegistro(normalizarRegistro(entrante), siguiente())
       return
     }
@@ -445,6 +459,31 @@ export class Base {
     const ahora = this.ahora()
     this.sql.ejecutar(`UPDATE accesos SET baja = ? WHERE alumno_id = ? AND baja IS NULL`, ahora, alumnoId)
     this.sql.ejecutar(`UPDATE invitaciones SET baja = ? WHERE alumno_id = ? AND baja IS NULL`, ahora, alumnoId)
+  }
+
+  /**
+   * Lo borraron en un dispositivo, pero acá ganó un cambio más nuevo: ahí ya no queda nada del alumno, y lo
+   * que ese dispositivo había bajado antes no se le mandaría otra vez. Con números nuevos le llega todo.
+   */
+  private mandarDeNuevo(alumnoId: string, siguiente: () => number): void {
+    this.sql.ejecutar(`UPDATE alumnos SET seq = ? WHERE id = ?`, siguiente(), alumnoId)
+    const vigentes = this.sql.filas<{ ejercicio_id: string; fecha: string }>(`SELECT ejercicio_id, fecha FROM registros WHERE alumno_id = ? AND baja IS NULL`, alumnoId)
+    for (const r of vigentes) this.sql.ejecutar(`UPDATE registros SET seq = ? WHERE ejercicio_id = ? AND fecha = ?`, siguiente(), r.ejercicio_id, r.fecha)
+  }
+
+  /**
+   * Volvió un alumno borrado: andan de nuevo su link y los dispositivos que se cortaron al borrarlo
+   * (no los que se habían desconectado aparte).
+   */
+  private reconectarAlAlumno(alumnoId: string): void {
+    // El último link de un alumno solo se corta al borrarlo: su baja es la de todo lo que se cortó con él.
+    const [link] = this.sql.filas<{ baja: number | null }>(
+      `SELECT baja FROM invitaciones WHERE alumno_id = ? AND rol = 'alumno' AND vence IS NULL ORDER BY rowid DESC LIMIT 1`,
+      alumnoId,
+    )
+    if (link?.baja == null) return
+    this.sql.ejecutar(`UPDATE accesos SET baja = NULL WHERE alumno_id = ? AND baja = ?`, alumnoId, link.baja)
+    this.sql.ejecutar(`UPDATE invitaciones SET baja = NULL WHERE alumno_id = ? AND baja = ?`, alumnoId, link.baja)
   }
 
   private guardarAlumno(id: string, alumno: Alumno | null, actualizado: number, baja: number | null, seq: number): void {
@@ -565,10 +604,10 @@ function leerFilaAlumno(x: unknown): EntradaAlumno | null {
   const v = leerVersion(x.v)
   const baja = leerBaja(x.baja)
   if (v === null || baja === undefined) return null
-  if (baja != null) return { id: x.id, v, actualizado: baja, baja, alumno: null }
+  if (baja != null) return { id: x.id, v, actualizado: baja, baja, alumno: null, restaurado: false }
   const alumno = leerAlumno(x.alumno)
   if (!alumno || alumno.id !== x.id || JSON.stringify(alumno).length > MAX_LARGO_ALUMNO) return null
-  return { id: x.id, v, actualizado: x.actualizado, baja: null, alumno }
+  return { id: x.id, v, actualizado: x.actualizado, baja: null, alumno, restaurado: x.restaurado === true }
 }
 
 function leerFilaRegistro(x: unknown): EntradaRegistro | null {
@@ -576,7 +615,7 @@ function leerFilaRegistro(x: unknown): EntradaRegistro | null {
   if (x.ejercicioId.length > 64 || x.alumnoId.length > 64) return null
   const baja = leerBaja(x.baja)
   if (baja === undefined) return null
-  const base = { alumnoId: x.alumnoId, ejercicioId: x.ejercicioId, fecha: x.fecha, actualizado: baja ?? x.actualizado, baja }
+  const base = { alumnoId: x.alumnoId, ejercicioId: x.ejercicioId, fecha: x.fecha, actualizado: baja ?? x.actualizado, baja, restaurado: baja == null && x.restaurado === true }
   if (x.registro == null) return baja != null ? { ...base, registro: null } : null
   const registro = leerRegistro(x.registro)
   if (!registro || registro.alumnoId !== x.alumnoId || registro.ejercicioId !== x.ejercicioId || registro.fecha !== x.fecha) return null

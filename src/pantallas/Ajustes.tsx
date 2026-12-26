@@ -11,7 +11,7 @@ import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
 import { fichaPropia, useVista } from '../lib/vista'
 import { Boton, Confirmar, Encabezado, Pagina, cx } from '../componentes/ui'
 import { EnLineaAjustes } from '../componentes/EnLinea'
-import { API, useDiagnostico, useYo } from '../lib/sincronizacion'
+import { API, ponerseAlDia, useDiagnostico, useYo } from '../lib/sincronizacion'
 import { estadoVentanas, type EstadoVentanas } from '../lib/ventanas'
 
 /**
@@ -317,6 +317,7 @@ export default function Ajustes() {
               La copia {aRestaurar.exportado && `del ${fechaLarga(fechaISO(new Date(aRestaurar.exportado)))} `}tiene{' '}
               {fichaPropia(aRestaurar.alumnos) ? 'tus rutinas' : `${aRestaurar.alumnos.length} ${aRestaurar.alumnos.length === 1 ? 'alumno' : 'alumnos'}`} y{' '}
               {aRestaurar.registros.length} {aRestaurar.registros.length === 1 ? 'ejercicio anotado' : 'ejercicios anotados'}. Se suma a lo que ya hay.
+              {yo?.rol === 'profe' && ' Los alumnos borrados que estén en la copia vuelven en todos los dispositivos.'}
             </>
           )
         }
@@ -325,12 +326,13 @@ export default function Ajustes() {
         onConfirmar={async () => {
           if (!aRestaurar) return
           try {
+            await ponerseAlDia()
             const r = await restaurarCopia(aRestaurar)
             const alumnos = r.alumnosNuevos + r.alumnosActualizados
             const anotaciones = r.registrosNuevos + r.registrosActualizados
             if (alumnos + anotaciones === 0) avisar('No había nada nuevo en la copia')
             else if (fichaPropia(aRestaurar.alumnos)) avisar('Listo: tus rutinas y lo anotado ya están acá')
-            else avisar(`Listo: ${alumnos} alumnos y ${anotaciones} anotaciones restauradas`)
+            else avisar(`Restaurado: ${alumnos} ${alumnos === 1 ? 'alumno' : 'alumnos'} y ${anotaciones} ${anotaciones === 1 ? 'anotación' : 'anotaciones'}`)
           } catch (e) {
             avisarError(e)
           }

@@ -393,6 +393,27 @@ describe('alumno', () => {
   })
 })
 
+it('borrar a un alumno que otro cambió después: no se borra, y al que lo borró le llega todo de nuevo', async () => {
+  const tel = await profe()
+  const anotados = Array.from({ length: POR_PAGINA + 20 }, (_, i) => editar({ ...registro('juan', []), id: `r${i}`, ejercicioId: `e${i}` }, [40 + i], reloj))
+  await tel.sinc([filaAlumno(alumno('juan', 'Juan'))], anotados.slice(0, POR_PAGINA).map(filaRegistro))
+  await tel.sinc([], anotados.slice(POR_PAGINA).map(filaRegistro))
+  await tel.todo()
+  const pc = await Dispositivo.conCodigo(await tel.codigo(), WINDOWS)
+  await pc.todo()
+  const borrado = (reloj += 1000)
+  reloj += 1000
+  await pc.sinc([filaAlumno({ ...alumno('juan', 'Juan'), notas: 'Hombro', actualizado: reloj })])
+  const primera = await tel.sinc([{ id: 'juan', actualizado: borrado, baja: borrado, alumno: null }])
+  const resto = await tel.todo()
+  const bajo = [...primera.registros, ...resto.registros].filter((r) => r.baja == null)
+  expect([...primera.alumnos, ...resto.alumnos].map((a) => [a.baja, a.alumno?.notas])).toEqual([[null, 'Hombro']])
+  expect(new Set(bajo.map((r) => r.ejercicioId)).size).toBe(anotados.length)
+  // Los demás no pierden nada, y no queda dando vueltas.
+  expect((await pc.todo()).registros.every((r) => r.baja == null)).toBe(true)
+  expect(await tel.todo()).toEqual({ alumnos: [], registros: [] })
+})
+
 describe('dispositivos conectados', () => {
   async function conTodos() {
     const tel = await profe()
@@ -438,6 +459,122 @@ describe('dispositivos conectados', () => {
     const suPc = (await lista(juan.token)).find((d) => !d.esEste)!.id
     await ok('/dispositivos/desconectar', { token: juan.token, id: suPc })
     expect((await pedir('/sincronizar', { token: otroDeJuan.token, desde: 0 })).estado).toBe(401)
+  })
+})
+
+describe('restaurar una copia de seguridad', () => {
+  /** Lo que sube el teléfono después de restaurar: lo de la copia, con sus fechas de antes. */
+  const deCopia = <T extends FilaAlumno | FilaRegistro>(f: T): T => ({ ...f, restaurado: true })
+  const lista = async (d: Dispositivo) => (await ok<DispositivoConectado[]>('/dispositivos', { token: d.token })).map((x) => `${x.alumno ?? 'profe'} ${x.descripcion}`).sort()
+  const entra = async (d: Dispositivo) => (await pedir('/sincronizar', { token: d.token, desde: d.desde })).estado === 200
+
+  async function conJuan() {
+    const tel = await profe()
+    const ficha = { ...alumno('juan', 'Juan'), notas: 'Rodilla' }
+    const hecho = editar(registro('juan', []), [40, 42.5], reloj)
+    await tel.sinc([filaAlumno(ficha)], [filaRegistro(hecho)])
+    const pc = await Dispositivo.conCodigo(await tel.codigo(), WINDOWS)
+    const link = await tel.codigo('juan')
+    const juan = await Dispositivo.conCodigo(link, ANDROID)
+    await pc.todo()
+    await juan.todo()
+    const borrar = async () => {
+      reloj += 60_000
+      await tel.sinc([{ id: 'juan', actualizado: reloj, baja: reloj, alumno: null }])
+      reloj += 60_000
+    }
+    const restaurar = () => tel.sinc([deCopia(filaAlumno(ficha))], [deCopia(filaRegistro(hecho))])
+    return { tel, pc, juan, link, ficha, hecho, borrar, restaurar }
+  }
+
+  it('el alumno borrado vuelve en todos los dispositivos con lo anotado', async () => {
+    const { pc, borrar, restaurar } = await conJuan()
+    await borrar()
+    expect((await pc.todo()).alumnos[0].alumno).toBeNull()
+    await restaurar()
+    const { alumnos, registros } = await pc.todo()
+    expect(alumnos.map((a) => [a.baja, a.alumno?.nombre, a.alumno?.notas, a.alumno?.rutinas.length])).toEqual([[null, 'Juan', 'Rodilla', 1]])
+    expect(registros.map((r) => [r.baja, r.registro?.pesos])).toEqual([[null, [40, 42.5]]])
+    // Repetir el envío (se cortó la respuesta) no cambia nada.
+    await restaurar()
+    expect(await pc.todo()).toEqual({ alumnos: [], registros: [] })
+  })
+
+  it('un teléfono atrasado que sube lo mismo sin restaurar no lo revive', async () => {
+    const { tel, pc, ficha, hecho, borrar } = await conJuan()
+    await borrar()
+    await pc.todo()
+    await tel.sinc([filaAlumno(ficha)], [filaRegistro(hecho)])
+    expect(await pc.todo()).toEqual({ alumnos: [], registros: [] })
+  })
+
+  it('su teléfono y su link andan de nuevo, sin mandarle nada', async () => {
+    const { tel, juan, link, borrar, restaurar } = await conJuan()
+    await borrar()
+    expect((await pedir('/vincular', { codigo: link })).estado).toBe(404)
+    await restaurar()
+    const { registros } = await juan.todo()
+    expect(registros.at(-1)!.registro?.pesos).toEqual([40, 42.5])
+    expect(await tel.codigo('juan')).toBe(link)
+    await Dispositivo.conCodigo(link, IPHONE)
+    expect(await lista(tel)).toEqual(['Juan Android · Chrome', 'Juan iPhone · Safari', 'profe Windows · Chrome', 'profe iPhone · Safari'])
+  })
+
+  it('el teléfono que se enteró del borrado (ya no tiene nada) entra de nuevo con el link y no figura dos veces', async () => {
+    const { tel, juan, link, borrar, restaurar } = await conJuan()
+    await borrar()
+    reloj += 1000
+    expect((await pedir<{ motivo?: string }>('/sincronizar', { token: juan.token, desde: 0 })).datos.motivo).toBe('desconectado')
+    await restaurar()
+    expect((await lista(tel)).filter((x) => x.startsWith('Juan'))).toEqual([])
+    await Dispositivo.conCodigo(link, ANDROID)
+    expect((await lista(tel)).filter((x) => x.startsWith('Juan'))).toEqual(['Juan Android · Chrome'])
+  })
+
+  it('un teléfono o un link que ya se habían cortado aparte siguen cortados', async () => {
+    const { tel, juan, link, borrar, restaurar } = await conJuan()
+    const nuevo = await tel.codigo('juan', true)
+    const otro = await Dispositivo.conCodigo(nuevo, IPHONE)
+    const perdido = (await ok<DispositivoConectado[]>('/dispositivos', { token: tel.token })).find((d) => d.descripcion.startsWith('Android'))!.id
+    await ok('/dispositivos/desconectar', { token: tel.token, id: perdido })
+    await borrar()
+    await restaurar()
+    expect([await entra(juan), await entra(otro)]).toEqual([false, true])
+    expect((await pedir('/vincular', { codigo: link })).estado).toBe(404)
+    expect(await tel.codigo('juan')).toBe(nuevo)
+  })
+
+  it('lo anotado que se borró aparte también vuelve', async () => {
+    const { pc, juan, hecho, restaurar } = await conJuan()
+    reloj += 1000
+    const vacio = vaciarRegistro(hecho, reloj)
+    await juan.sinc([], [{ ...filaRegistro(vacio), baja: reloj }])
+    expect((await pc.todo()).registros[0].baja).toBe(reloj)
+    await restaurar()
+    expect((await pc.todo()).registros.map((r) => [r.baja, r.registro?.pesos])).toEqual([[null, [40, 42.5]]])
+  })
+
+  it('otro dispositivo sin señal también lo había borrado: sube después y no se lo lleva', async () => {
+    const { tel, pc, borrar, restaurar } = await conJuan()
+    await borrar()
+    const enLaPc = reloj
+    reloj += 60_000
+    await restaurar()
+    reloj += 60_000
+    const { alumnos, registros } = await pc.sinc([{ id: 'juan', actualizado: enLaPc, baja: enLaPc, alumno: null }])
+    expect([alumnos[0].alumno?.nombre, registros.at(-1)!.registro?.pesos]).toEqual(['Juan', [40, 42.5]])
+    expect((await tel.todo()).alumnos.every((x) => x.baja == null)).toBe(true)
+  })
+
+  it('si el alumno sigue en el servidor, una copia vieja no pisa lo más nuevo', async () => {
+    const { tel, pc, ficha, hecho, restaurar } = await conJuan()
+    reloj += 1000
+    await pc.sinc([filaAlumno({ ...ficha, nombre: 'Juan Pérez', actualizado: reloj })], [filaRegistro(editar(hecho, [40, 50], reloj))])
+    await restaurar()
+    tel.desde = 0
+    const { alumnos, registros } = await tel.todo()
+    expect(alumnos[0].alumno?.nombre).toBe('Juan Pérez')
+    expect(registros[0].registro?.pesos).toEqual([40, 50])
   })
 })
 

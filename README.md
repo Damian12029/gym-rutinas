@@ -18,6 +18,8 @@ Siempre en el teléfono (IndexedDB del navegador), así anda sin internet. Conec
 
 Sin conectar (por ejemplo, quien la usa sin profe) no hay otra copia que la del teléfono. Por eso existe **Ajustes → Copia de seguridad**: genera un archivo que se puede mandar a WhatsApp, Drive o mail, y **Restaurar** lo vuelve a cargar (en el mismo teléfono o en otro). La app recuerda hacer la copia si pasaron más de 7 días.
 
+Un alumno borrado vuelve al restaurar una copia que lo tenga, tal como estaba en esa copia. Si la app está conectada vuelve en todos los dispositivos, y el teléfono y el link del alumno andan de nuevo.
+
 En iPhone la app instalada (Agregar a inicio) guarda los datos aparte de Safari: conviene instalarla antes de cargar datos.
 
 ## Desarrollo

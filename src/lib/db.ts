@@ -32,6 +32,8 @@ export interface Pendiente {
   v?: number
   /** Del registro borrado: vacío, con la fecha de cada serie borrada. */
   registro?: Registro
+  /** Volvió de una copia de seguridad (ver FilaAlumno en protocolo.ts). */
+  restaurado?: true
 }
 
 class BaseRutinas extends Dexie {

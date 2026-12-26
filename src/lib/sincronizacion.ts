@@ -68,10 +68,16 @@ export type ConDatos = 'auto' | 'manual'
 const claveAlumno = (id: string) => `a:${id}`
 const claveRegistro = (ejercicioId: string, fecha: string) => `r:${ejercicioId}|${fecha}`
 
-/** Dentro de una transacción que incluya `db.pendientes`. */
-export async function anotarAlumno(id: string): Promise<void> {
-  await db.pendientes.put({ clave: claveAlumno(id), marca: uid(), alumnoId: id })
+/** Lo que volvió de una copia sigue marcado hasta que se sube, aunque en el medio se lo cambie. */
+async function anotar(p: Omit<Pendiente, 'marca'>, restaurado: boolean): Promise<void> {
+  const sigue = restaurado || (await db.pendientes.get(p.clave))?.restaurado
+  await db.pendientes.put({ ...p, marca: uid(), ...(sigue ? { restaurado: true as const } : {}) })
   pedirSincronizacion()
+}
+
+/** Dentro de una transacción que incluya `db.pendientes`. `restaurado`: volvió de una copia y acá no estaba. */
+export async function anotarAlumno(id: string, restaurado = false): Promise<void> {
+  await anotar({ clave: claveAlumno(id), alumnoId: id }, restaurado)
 }
 
 /** Lo anotado del alumno lo borra el servidor junto con él: nada de eso falta subir. */
@@ -81,9 +87,8 @@ export async function anotarBajaAlumno(alumno: Alumno, cuando: number): Promise<
   pedirSincronizacion()
 }
 
-export async function anotarRegistro(r: Pick<Registro, 'alumnoId' | 'ejercicioId' | 'fecha'>): Promise<void> {
-  await db.pendientes.put({ clave: claveRegistro(r.ejercicioId, r.fecha), marca: uid(), alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha })
-  pedirSincronizacion()
+export async function anotarRegistro(r: Pick<Registro, 'alumnoId' | 'ejercicioId' | 'fecha'>, restaurado = false): Promise<void> {
+  await anotar({ clave: claveRegistro(r.ejercicioId, r.fecha), alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha }, restaurado)
 }
 
 /** `vacio`: el registro sin pesos ni nota, con la fecha de cada serie borrada. */
@@ -98,6 +103,15 @@ export async function anotarBajaRegistro(vacio: Registro): Promise<void> {
     registro: vacio,
   })
   pedirSincronizacion()
+}
+
+/**
+ * Cuando vuelve algo que se había borrado acá: el servidor puede tenerlo más completo que la copia (si no
+ * llegó a enterarse del borrado) y ya lo mandó una vez, así que no lo mandaría de nuevo. Se baja todo otra
+ * vez para quedar igual que él. Dentro de una transacción que incluya `db.meta`.
+ */
+export async function bajarTodoDeNuevo(): Promise<void> {
+  if (await leerMeta(META_TOKEN)) await escribirMeta(META_DESDE, '0')
 }
 
 // ---------- Pedidos al servidor ----------
@@ -324,7 +338,7 @@ async function armarEnvio(lote: Pendiente[]): Promise<{ alumnos: FilaAlumno[]; r
       if (a) {
         const alumno = { ...a }
         delete alumno.v
-        alumnos.push({ id: a.id, v: a.v, actualizado: a.actualizado, baja: null, alumno })
+        alumnos.push({ id: a.id, v: a.v, actualizado: a.actualizado, baja: null, alumno, restaurado: p.restaurado })
       } else if (p.baja != null) {
         alumnos.push({ id: p.alumnoId, v: p.v, actualizado: p.baja, baja: p.baja, alumno: null })
       }
@@ -332,7 +346,7 @@ async function armarEnvio(lote: Pendiente[]): Promise<{ alumnos: FilaAlumno[]; r
     const porClave = await registrosPorClave(deRegistros.map((p) => [p.ejercicioId, p.fecha]))
     for (const p of deRegistros) {
       const r = porClave.get(claveRegistro(p.ejercicioId, p.fecha))?.[0]
-      if (r) registros.push({ alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha, actualizado: r.actualizado, baja: null, registro: r })
+      if (r) registros.push({ alumnoId: r.alumnoId, ejercicioId: r.ejercicioId, fecha: r.fecha, actualizado: r.actualizado, baja: null, registro: r, restaurado: p.restaurado })
       else if (p.baja != null && p.registro) {
         registros.push({ alumnoId: p.alumnoId, ejercicioId: p.ejercicioId, fecha: p.fecha, actualizado: p.baja, baja: p.baja, registro: p.registro })
       }
@@ -359,14 +373,20 @@ async function aplicarAlumno(f: FilaAlumno, rol: Rol): Promise<void> {
     if (mismoAlumno(junto, f.alumno)) await db.pendientes.delete(clave)
     return
   }
-  // Lo borraron en otro lado, pero lo de acá es más nuevo: queda, y se sube sobre esa versión.
-  if (pendiente && local && local.actualizado > f.actualizado) {
+  // Está borrado, pero lo de acá es más nuevo o volvió de una copia: queda, y se sube sobre esa versión.
+  if (pendiente && local && (pendiente.restaurado || local.actualizado > f.actualizado)) {
     await db.alumnos.update(f.id, { v: f.v })
     return
   }
-  if (pendiente && !local && pendiente.baja != null && pendiente.baja > f.actualizado) {
-    await db.pendientes.update(clave, { v: f.v })
-    return
+  if (pendiente && !local && pendiente.baja != null) {
+    // Se borró acá, y es lo más nuevo: se sube sobre esa versión.
+    if (pendiente.baja > f.actualizado) {
+      await db.pendientes.update(clave, { v: f.v })
+      return
+    }
+    // El cambio del otro es más nuevo. El borrado se sube igual: el servidor no lo toma y manda de nuevo
+    // todo lo del alumno, que acá ya no está.
+    if (f.baja == null) return
   }
   if (pendiente) await db.pendientes.delete(clave)
   if (f.baja != null || !f.alumno) await borrarAlumnoLocal(f.id)
@@ -388,6 +408,8 @@ async function aplicarRegistros(filas: FilaRegistro[]): Promise<void> {
     const pendiente = pendientes[i]
     const deAca = locales.get(claves[i]) ?? []
     const local = deAca[0]
+    // Está borrado, pero acá volvió de una copia: queda, y falta subirlo.
+    if (f.baja != null && local && pendiente?.restaurado) return
     const mio = local ?? pendiente?.registro
     if (pendiente && mio && f.registro) {
       // Hay algo de acá sin subir: se juntan las dos versiones serie por serie y el resultado se sube.
@@ -419,7 +441,7 @@ async function aplicarRegistros(filas: FilaRegistro[]): Promise<void> {
 }
 
 /** False si se desconectó mientras viajaba el pedido: lo que bajó no se guarda. */
-async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): Promise<boolean> {
+async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[], desde: number): Promise<boolean> {
   return db.transaction('rw', [db.alumnos, db.registros, db.pendientes, db.sala, db.meta], async () => {
     if (!(await leerMeta(META_TOKEN))) return false
     // Lo que se subió y no se volvió a tocar mientras viajaba ya no está pendiente.
@@ -428,7 +450,8 @@ async function aplicarRespuesta(res: RespuestaSincronizar, lote: Pendiente[]): P
     if (subidos.length) await db.pendientes.bulkDelete(subidos)
     for (const f of res.alumnos) await aplicarAlumno(f, res.yo.rol)
     await aplicarRegistros(res.registros)
-    await escribirMeta(META_DESDE, String(res.hasta))
+    // Si se restauró una copia mientras viajaba, hay que bajar todo de nuevo: no se adelanta.
+    if ((Number(await leerMeta(META_DESDE)) || 0) === desde) await escribirMeta(META_DESDE, String(res.hasta))
     // Casi nunca cambia: se escribe solo si cambió (ver `consumoSinAnotar`).
     const yo = JSON.stringify(res.yo)
     if (JSON.stringify(yoActual) !== yo) await escribirMeta(META_YO, yo)
@@ -447,7 +470,7 @@ async function ciclo(): Promise<void> {
     const lote = await db.pendientes.limit(LOTE).toArray()
     const { alumnos, registros } = await armarEnvio(lote)
     const res = await enviar<RespuestaSincronizar>('/sincronizar', { token, desde, alumnos, registros })
-    if (!(await aplicarRespuesta(res, lote))) return
+    if (!(await aplicarRespuesta(res, lote, desde))) return
     ponerYo(res.yo)
     anotarVuelta({
       ms: Math.round(performance.now() - inicio),
@@ -455,8 +478,8 @@ async function ciclo(): Promise<void> {
       bajo: res.alumnos.length + res.registros.length,
       mas: res.mas,
     })
-    // Sigue si quedó algo por bajar o algo nuevo por subir (lo que se juntó o se anotó mientras tanto).
-    if (!res.mas && (await db.pendientes.count()) === 0) break
+    // Sigue si quedó algo por bajar (o hay que bajar todo de nuevo) o por subir (lo que se juntó o se anotó mientras tanto).
+    if (!res.mas && Number(await leerMeta(META_DESDE)) === res.hasta && (await db.pendientes.count()) === 0) break
   }
   await escribirMeta(META_ULTIMA, String(Date.now()))
 }
@@ -600,6 +623,14 @@ export function sincronizarAhora(opciones: { aMano?: boolean; motivo?: string } 
   return enCurso
 }
 
+/**
+ * Antes de restaurar una copia: que este dispositivo se entere de lo que se borró en otro. Si no, acá el alumno
+ * todavía está, la copia no trae nada nuevo y se va al sincronizar. Con mala señal no se espera más de 5 segundos.
+ */
+export async function ponerseAlDia(): Promise<void> {
+  await Promise.race([sincronizarAhora({ aMano: true, motivo: 'antes de restaurar' }).catch(() => {}), new Promise((r) => setTimeout(r, 5000))])
+}
+
 async function conCandado(fn: () => Promise<void>): Promise<void> {
   if (!navigator.locks) return fn()
   const control = new AbortController()
@@ -645,6 +676,22 @@ async function unaVez(aMano: boolean): Promise<void> {
   }
 }
 
+/**
+ * Hasta la versión del 26/12/2026, un alumno borrado que volvía con una copia quedaba solo en este dispositivo:
+ * el servidor lo seguía dando por borrado y no guardaba lo que se le anotaba. Se lo reconoce porque se subió
+ * y nunca volvió con su versión. Se sube como restaurado, con todo lo suyo.
+ */
+async function subirLosQueQuedaronSoloAca(): Promise<void> {
+  await db.transaction('rw', db.alumnos, db.registros, db.pendientes, db.meta, async () => {
+    if (!(await leerMeta(META_TOKEN))) return
+    for (const a of await db.alumnos.filter((x) => x.v === undefined).toArray()) {
+      if (await db.pendientes.get(claveAlumno(a.id))) continue
+      await anotarAlumno(a.id, true)
+      for (const r of await db.registros.where('alumnoId').equals(a.id).toArray()) await anotarRegistro(r, true)
+    }
+  })
+}
+
 async function siHaceRato(motivo: string): Promise<void> {
   if (enCurso) return
   const ultima = Number(await leerMeta(META_ULTIMA)) || 0
@@ -660,7 +707,9 @@ export function iniciarSincronizacion(): void {
     if (e.key === CLAVE_YO_LOCAL) avisarYo(yoGuardadoLocal())
   })
   const intentar = (motivo: string) => void siHaceRato(motivo).catch(() => {})
-  intentar('al abrir')
+  void subirLosQueQuedaronSoloAca()
+    .catch(() => {})
+    .then(() => intentar('al abrir'))
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') intentar('al volver')
     // Se va de la app con algo recién anotado: se sube ya, sin esperar.

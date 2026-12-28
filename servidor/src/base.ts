@@ -334,8 +334,8 @@ export class Base {
 
   /**
    * Primero aplica lo que manda el dispositivo y después le devuelve lo que cambió desde
-   * `desde` (lo suyo incluido, ya con la versión del servidor). El alumno ve y anota solo
-   * lo suyo; de las rutinas, cambia las que cargó él y elige cuál usa.
+   * `desde` (lo suyo incluido, ya con la versión del servidor). El alumno ve, anota y cambia
+   * solo lo suyo; de las rutinas, lo único que no puede es borrar una que cargó el profe.
    */
   sincronizar(acceso: Acceso, pedido: { desde: number; alumnos: unknown[]; registros: unknown[] }): RespuestaSincronizar {
     if (pedido.alumnos.length + pedido.registros.length > MAX_FILAS_POR_PEDIDO) throw new ErrorPedido(413, 'Demasiados cambios en un solo envío')
@@ -349,7 +349,7 @@ export class Base {
         if (acceso.rol === 'profe') {
           if (f) this.aplicarAlumno(f, siguiente)
         } else if (acceso.alumnoId && !(f?.id === acceso.alumnoId && this.aplicarDelAlumno(f, siguiente))) {
-          // No entró nada (p. ej. tocó algo que es del profe): se le devuelve lo que hay para que su teléfono vuelva atrás.
+          // No entró nada (p. ej. quiso borrar una del profe): se le devuelve lo que hay para que su teléfono vuelva atrás.
           devolver.add(acceso.alumnoId)
         }
       }

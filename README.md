@@ -3,7 +3,7 @@
 App web instalable (PWA) para llevar las rutinas del gimnasio y anotar el peso de cada serie desde el celular. La usa un entrenador con sus alumnos, o alguien solo, sin profe.
 
 - **Tres formas de usarla** (`src/lib/vista.ts`): *profe*, con la lista de alumnos; *alumno*, que entra con el link de su profe y ve solo lo suyo; y *para mí*, sin profe, donde la app abre directo en las rutinas propias. La primera vez pregunta cuál. Con un solo alumno cargado y sin conectar, se cambia en Ajustes → Cómo la usás.
-- **El alumno puede cargar sus rutinas**: las que cargó las cambia y las borra él; las del profe las usa, pero no las toca. La nueva queda en uso y la anterior pasa al historial, desde donde puede volver a usarla. El profe ve y puede corregir todas.
+- **El alumno edita sus rutinas**: agrega, cambia o saca días y ejercicios en cualquiera, también en las que cargó su profe, que ve los cambios. Puede cargar una nueva: queda en uso y la anterior pasa al historial, desde donde puede volver a usarla. Borrar una rutina entera puede solo si la cargó él; las del profe las borra el profe.
 - **Alumnos**, cada uno con sus **rutinas** (una activa, las anteriores quedan guardadas), cada rutina con **días** y cada día con **ejercicios** (series, repeticiones, descanso, indicaciones).
 - **Pegar rutina**: se pega el texto tal como se manda por WhatsApp ("Día 1", un ejercicio por renglón) y la app arma días y ejercicios. También se puede copiar una rutina de otro alumno o cargarla a mano.
 - **Anotar**: en cada día, un casillero de kilos por serie. Muestra lo de la vez anterior y el récord, avisa cuando hay récord nuevo y se guarda solo.

@@ -148,16 +148,51 @@ describe('rutinas cambiadas en dos dispositivos', () => {
     expect(nombres(fusionarAlumnos(borrada, cambiadaDespues))).toEqual(['mia 2*', 'del-profe'])
   })
 
-  it('del alumno entra solo lo suyo: ni el nombre, ni las notas, ni las rutinas del profe', () => {
+  it('del alumno no entran ni el nombre, ni las notas, ni una rutina que no cargó él, ni borrar la del profe', () => {
     const tramposo = tocar({ ...inicio, notas: '' }, T + 50, (a) => {
       a.nombre = 'Otro'
-      a.rutinas[0].nombre = 'cambiada'
       a.rutinas[0].delAlumno = true
       a.rutinas.push(rutina('sin-marca'))
     })
     expect(mismoAlumno(fusionarDelAlumno(inicio, tramposo), inicio)).toBe(true)
     const borraLaDelProfe = tocar(inicio, T + 50, (a) => (a.rutinas = []))
     expect(nombres(fusionarDelAlumno(inicio, borraLaDelProfe))).toEqual(['del-profe*'])
+  })
+
+  /** Saca el ejercicio que había, agrega otro y suma un día: todo lo que se puede hacer adentro de una rutina. */
+  const rearmar = (a: Alumno) => {
+    const r = a.rutinas.find((x) => x.id === 'del-profe')!
+    r.dias[0].ejercicios = [{ id: 'fondos', nombre: 'Fondos', series: 4, reps: '8', descanso: '', indicaciones: '' }]
+    r.dias.push({ id: 'd2', nombre: 'Día 2', ejercicios: [] })
+  }
+  const adentro = (a: Alumno) => a.rutinas.find((r) => r.id === 'del-profe')?.dias.map((d) => [d.nombre, ...d.ejercicios.map((e) => e.nombre)])
+
+  it('el alumno cambia la rutina del profe por dentro, y sigue siendo del profe', () => {
+    const cambiada = fusionarDelAlumno(
+      inicio,
+      tocar(inicio, T + 10, (a) => {
+        rearmar(a)
+        a.rutinas[0].delAlumno = true
+      }),
+    )
+    expect(adentro(cambiada)).toEqual([['Día 1', 'Fondos'], ['Día 2']])
+    expect(cambiada.rutinas[0].delAlumno).toBeUndefined()
+    // Y como sigue siendo del profe, no la puede borrar después.
+    expect(nombres(fusionarDelAlumno(cambiada, tocar(cambiada, T + 20, (a) => (a.rutinas = []))))).toEqual(['del-profe*'])
+  })
+
+  it('si los dos cambian la misma sin haberse visto, queda la que se tocó último', () => {
+    const delAlumno = tocar(inicio, T + 10, rearmar)
+    const profeAntes = tocar(inicio, T + 5, (a) => (a.rutinas[0].nombre = 'corregida'))
+    const profeDespues = tocar(inicio, T + 20, (a) => (a.rutinas[0].nombre = 'corregida'))
+    expect(adentro(fusionarDelAlumno(profeAntes, delAlumno))).toEqual([['Día 1', 'Fondos'], ['Día 2']])
+    expect(adentro(fusionarDelAlumno(profeDespues, delAlumno))).toEqual([['Día 1', 'Press']])
+    expect(nombres(fusionarDelAlumno(profeDespues, delAlumno))).toEqual(['corregida*'])
+  })
+
+  it('la que borró el profe no vuelve aunque el alumno la haya cambiado después', () => {
+    const borrada = tocar(inicio, T + 10, (a) => (a.rutinas = []))
+    expect(nombres(fusionarDelAlumno(borrada, tocar(inicio, T + 20, rearmar)))).toEqual([])
   })
 
   it('el alumno vuelve a usar la del profe sin cambiarla', () => {

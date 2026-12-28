@@ -319,16 +319,28 @@ describe('alumno', () => {
     expect(r.registros.map((f) => [f.fecha, f.registro?.pesos])).toEqual([['2026-11-26', [50, 52]]])
   })
 
-  it('no puede cambiar la rutina del profe ni sus datos: se le devuelve lo del servidor', async () => {
-    const { juan } = await gimnasio()
+  it('cambia la rutina del profe, pero no la borra ni toca sus datos: se le devuelve lo del servidor', async () => {
+    const { tel, juan } = await gimnasio()
     const { alumnos } = await juan.todo()
+    await tel.todo()
     const cambiado = { ...alumno('juan', 'Juan'), nombre: 'Hackeado', actualizado: reloj + 99 }
     cambiado.rutinas[0].nombre = 'Otra'
     cambiado.rutinas[0].actualizado = reloj + 99
     const r = await juan.sinc([filaAlumno(cambiado, alumnos[0].v)])
-    expect(r.alumnos.map((a) => [a.alumno?.nombre, a.alumno?.rutinas[0].nombre])).toEqual([['Juan', 'Rutina']])
-    const sinRutinas = await juan.sinc([filaAlumno({ ...cambiado, rutinas: [] }, alumnos[0].v)])
+    expect(r.alumnos.map((a) => [a.alumno?.nombre, a.alumno?.rutinas[0].nombre])).toEqual([['Juan', 'Otra']])
+    expect((await tel.sinc()).alumnos.map((a) => [a.id, a.alumno?.nombre, a.alumno?.rutinas[0].nombre])).toEqual([['juan', 'Juan', 'Otra']])
+    const sinRutinas = await juan.sinc([filaAlumno({ ...cambiado, rutinas: [], rutinasBorradas: { 'rut-juan': reloj + 200 } }, alumnos[0].v)])
     expect(sinRutinas.alumnos[0].alumno?.rutinas.map((x) => x.id)).toEqual(['rut-juan'])
+  })
+
+  it('no puede cambiar la rutina de otro alumno', async () => {
+    const { tel, juan } = await gimnasio()
+    const deAna = { ...alumno('ana', 'Ana'), actualizado: reloj + 99 }
+    deAna.rutinas[0].nombre = 'Otra'
+    deAna.rutinas[0].actualizado = reloj + 99
+    await juan.sinc([filaAlumno(deAna)])
+    tel.desde = 0
+    expect((await tel.todo()).alumnos.find((a) => a.id === 'ana')!.alumno!.rutinas[0].nombre).toBe('Rutina')
   })
 
   it('no puede anotar en otro alumno', async () => {
@@ -701,6 +713,25 @@ describe('rutinas que carga el alumno', () => {
     expect(tel.rutinas).toEqual(['Rutina*'])
   })
 
+  it('en la del profe agrega un día y ejercicios: el profe los ve, y lo que corrige después le vuelve', async () => {
+    const { tel, pc, juan } = await conJuan()
+    const dias = (t: Telefono) => t.ficha!.rutinas[0].dias.map((d) => [d.nombre, ...d.ejercicios.map((e) => e.nombre)])
+    const antes = dias(juan)
+    juan.cambiar(reloj + 10, (a) =>
+      a.rutinas[0].dias.push({ id: 'nuevo', nombre: 'Día extra', ejercicios: [{ id: 'fondos', nombre: 'Fondos', series: 3, reps: '10', descanso: '', indicaciones: '' }] }),
+    )
+    await juan.sincronizar()
+    await tel.sincronizar()
+    await pc.sincronizar()
+    for (const t of [tel, pc]) expect(dias(t)).toEqual([...antes, ['Día extra', 'Fondos']])
+    expect(tel.ficha!.rutinas[0].delAlumno).toBeUndefined()
+    expect(tel.ficha!.notas).toBe('Rodilla')
+    tel.cambiar(reloj + 20, (a) => (a.rutinas[0].dias.at(-1)!.nombre = 'Brazos'))
+    await tel.sincronizar()
+    await juan.sincronizar()
+    expect(dias(juan)).toEqual([...antes, ['Brazos', 'Fondos']])
+  })
+
   it('el profe la corrige o la borra', async () => {
     const { tel, juan } = await conJuan()
     juan.cambiar(reloj + 10, cargar('La mía', true))
@@ -791,15 +822,21 @@ describe('rutinas que carga el alumno', () => {
         // Cada teléfono con su reloj: hasta 5 segundos de diferencia.
         const cuando = reloj + ++n * 1000 + azar(5000)
         const esDelAlumno = t.rol === 'alumno'
-        const cambiables = t.ficha!.rutinas.filter((r) => !esDelAlumno || r.delAlumno)
+        const cambiables = t.ficha!.rutinas
         const elegida = cambiables[azar(cambiables.length)]
         const que = azar(4)
-        if (que === 0 || !elegida) {
+        // El alumno cambia cualquiera, pero borra solo las suyas.
+        if (que === 0 || !elegida || (que === 3 && esDelAlumno && !elegida.delAlumno)) {
           const id = `r${n}`
           creadas.add(id)
           if (esDelAlumno) delAlumno.add(id)
           t.cambiar(cuando, cargar(id, esDelAlumno))
-        } else if (que === 1) t.cambiar(cuando, (a) => (a.rutinas.find((r) => r.id === elegida.id)!.nombre = `${t.rol}-${n}`))
+        } else if (que === 1)
+          t.cambiar(cuando, (a) => {
+            const r = a.rutinas.find((x) => x.id === elegida.id)!
+            r.nombre = `${t.rol}-${n}`
+            r.dias.push({ id: `d${n}`, nombre: `Día ${n}`, ejercicios: [] })
+          })
         else if (que === 2) t.cambiar(cuando, usar(t.ficha!.rutinas[azar(t.ficha!.rutinas.length)].id))
         else {
           borradas.add(elegida.id)
@@ -823,10 +860,7 @@ describe('rutinas que carga el alumno', () => {
       const quedan = new Set(tel.ficha!.rutinas.map((r) => r.id))
       // Solo falta lo que alguien borró, y cada rutina sigue siendo de quien la cargó.
       for (const id of creadas) if (!borradas.has(id)) expect(quedan.has(id), `${caso}: falta ${id}`).toBe(true)
-      for (const r of tel.ficha!.rutinas) {
-        expect(!!r.delAlumno, `${caso}: ${r.id}`).toBe(delAlumno.has(r.id))
-        if (!r.delAlumno) expect(r.nombre.startsWith('alumno-'), `${caso}: ${r.id}`).toBe(false)
-      }
+      for (const r of tel.ficha!.rutinas) expect(!!r.delAlumno, `${caso}: ${r.id}`).toBe(delAlumno.has(r.id))
     }
   })
 })

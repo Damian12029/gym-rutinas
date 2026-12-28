@@ -14,7 +14,7 @@ import { SugerenciaInstalar } from '../componentes/SugerenciaInstalar'
 import { AvisoCopia } from '../componentes/AvisoCopia'
 import { mensajeDeError, pedirCodigo, useConectado, useEstadoSincronizacion, useYo } from '../lib/sincronizacion'
 import type { RespuestaInvitacion } from '../lib/protocolo'
-import { puedeCambiar, useVista, type Vista } from '../lib/vista'
+import { useVista, type Vista } from '../lib/vista'
 
 export default function AlumnoPage() {
   const { alumnoId } = useParams()
@@ -107,18 +107,16 @@ export default function AlumnoPage() {
                   {quienLaCargo(activa)}
                 </p>
               </div>
-              {puedeCambiar(vista, activa) && (
-                <Link
-                  to={`/alumno/${alumno.id}/rutina/${activa.id}`}
-                  className="flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-acento active:bg-acento-suave"
-                >
-                  <Pencil className="h-4 w-4" /> Editar
-                </Link>
-              )}
+              <Link
+                to={`/alumno/${alumno.id}/rutina/${activa.id}`}
+                className="flex h-10 shrink-0 items-center gap-1 rounded-lg px-3 text-sm font-semibold text-acento active:bg-acento-suave"
+              >
+                <Pencil className="h-4 w-4" /> Editar
+              </Link>
             </div>
 
             {activa.dias.length === 0 ? (
-              <Vacio titulo="La rutina no tiene días" texto={puedeCambiar(vista, activa) ? 'Agregale días y ejercicios desde Editar.' : 'Tu profe todavía no la terminó de cargar.'} />
+              <Vacio titulo="La rutina no tiene días" texto="Agregale días y ejercicios desde Editar." />
             ) : (
               <ul className="space-y-2">
                 {activa.dias.map((d) => {
@@ -207,29 +205,20 @@ export default function AlumnoPage() {
               {anteriores.map((r) => {
                 // El profe la abre para editarla o volver a usarla; su dueño, para ver lo que hizo (desde ahí también la vuelve a usar).
                 const editor = `/alumno/${alumno.id}/rutina/${r.id}`
-                const destino = suya ? (rutaHistorial(alumno.id, r, registros ?? [], hoyISO) ?? (puedeCambiar(vista, r) ? editor : null)) : editor
-                const contenido = (
-                  <>
-                    <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{r.nombre}</p>
-                      <p className="text-xs text-texto-3">
-                        {textoHistorial(r, registros ?? [])}
-                        {quienLaCargo(r)}
-                      </p>
-                    </div>
-                  </>
-                )
+                const destino = (suya && rutaHistorial(alumno.id, r, registros ?? [], hoyISO)) || editor
                 return (
                   <li key={r.id}>
-                    {destino ? (
-                      <Link to={destino} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
-                        {contenido}
-                        <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
-                      </Link>
-                    ) : (
-                      <div className="flex items-center gap-3 px-4 py-3">{contenido}</div>
-                    )}
+                    <Link to={destino} className="flex items-center gap-3 px-4 py-3 active:bg-sup-2">
+                      <ClipboardList className="h-5 w-5 shrink-0 text-texto-3" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium">{r.nombre}</p>
+                        <p className="text-xs text-texto-3">
+                          {textoHistorial(r, registros ?? [])}
+                          {quienLaCargo(r)}
+                        </p>
+                      </div>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-texto-3" />
+                    </Link>
                   </li>
                 )
               })}
@@ -243,7 +232,7 @@ export default function AlumnoPage() {
         abierta={hojaLink}
         onCerrar={() => setHojaLink(false)}
         titulo={`Link de ${alumno.nombre}`}
-        explicacion={`Con este link ${alumno.nombre} instala la app y ve solo su rutina. Lo que anote te llega a vos, y lo que cambies le llega solo. Si quiere, puede cargar una rutina propia: también la ves acá. Sirve para todos sus dispositivos.`}
+        explicacion={`Con este link ${alumno.nombre} instala la app y ve solo su rutina. Lo que anote te llega a vos, y lo que cambies le llega solo. También puede cambiar la rutina o cargar otra: lo ves acá. Sirve para todos sus dispositivos.`}
         invitacion={invitacion}
         textoAlCompartir={`${alumno.nombre}, tu rutina del gimnasio en la app:`}
         onCambiar={() => void abrirLink(true)}

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link, Navigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom'
 import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import EjercicioForm from '../componentes/EjercicioForm'
 import { useAlumno } from '../lib/consultas'
@@ -21,7 +21,7 @@ import { parsearRutina } from '../lib/parser'
 import { avisar, avisarError } from '../lib/aviso'
 import type { Dia, Ejercicio, Rutina } from '../lib/tipos'
 import { fechaCorta } from '../lib/util'
-import { puedeCambiar, useVista } from '../lib/vista'
+import { puedeBorrarRutina, useVista } from '../lib/vista'
 import { Boton, Campo, Cargando, Confirmar, Encabezado, Hoja, NoEncontrado, Pagina, claseInput, useVolver } from '../componentes/ui'
 
 type EdicionEjercicio = { diaId: string; ejercicio: Ejercicio; esNuevo: boolean }
@@ -38,10 +38,19 @@ export default function RutinaEditor() {
   const [borrarDiaSel, setBorrarDiaSel] = useState<Dia | null>(null)
   const [borrarRut, setBorrarRut] = useState(false)
 
+  // Desde la pantalla de un día se abre en ese día. El primero ya queda a la vista.
+  const llegando = useNavigationType() === 'PUSH'
+  const diaDeOrigen = (useLocation().state as { diaId?: string } | null)?.diaId
+  const cargada = !!alumno && !!vista
+  useEffect(() => {
+    if (!cargada || !llegando || !diaDeOrigen) return
+    const dia = document.getElementById(`dia-${diaDeOrigen}`)
+    if (dia?.previousElementSibling) dia.scrollIntoView()
+  }, [cargada, llegando, diaDeOrigen])
+
   if (alumno === undefined || !vista) return <Cargando />
   const rutina = alumno?.rutinas.find((r) => r.id === rutinaId)
   if (!alumno || !rutina) return <NoEncontrado texto="Esa rutina no existe o se borró." volverA={alumno ? `/alumno/${alumno.id}` : '/'} />
-  if (!puedeCambiar(vista, rutina)) return <Navigate to={`/alumno/${alumno.id}`} replace />
 
   const suya = vista !== 'profe'
   const cambioDeRutina = suya ? '¿Cambiaste de rutina?' : '¿Le cambiaste la rutina?'
@@ -86,11 +95,14 @@ export default function RutinaEditor() {
         )}
 
         <NombreRutina key={rId} rutina={rutina} alumnoId={aId} />
-        <p className="mt-1 text-xs text-texto-3">Creada el {fechaCorta(rutina.creada)}</p>
+        <p className="mt-1 text-xs text-texto-3">
+          Creada el {fechaCorta(rutina.creada)}
+          {vista === 'alumno' && ' · Tu profe también ve lo que cambies.'}
+        </p>
 
         <div className="mt-5 space-y-4">
           {rutina.dias.map((d) => (
-            <section key={d.id} className="overflow-hidden rounded-2xl border border-borde bg-sup">
+            <section key={d.id} id={`dia-${d.id}`} className="scroll-mt-20 overflow-hidden rounded-2xl border border-borde bg-sup">
               <button
                 type="button"
                 onClick={() => setDiaEditado(d.id)}
@@ -147,9 +159,11 @@ export default function RutinaEditor() {
           <Plus className="h-5 w-5" /> Agregar día
         </Boton>
 
-        <Boton variante="fantasma" className="mt-8 w-full text-peligro active:bg-peligro-suave" onClick={() => setBorrarRut(true)}>
-          <Trash2 className="h-4 w-4" /> Borrar rutina
-        </Boton>
+        {puedeBorrarRutina(vista, rutina) && (
+          <Boton variante="fantasma" className="mt-8 w-full text-peligro active:bg-peligro-suave" onClick={() => setBorrarRut(true)}>
+            <Trash2 className="h-4 w-4" /> Borrar rutina
+          </Boton>
+        )}
       </Pagina>
 
       <Hoja abierta={!!edicion} onCerrar={() => setEdicion(null)} titulo={edicion?.esNuevo ? 'Nuevo ejercicio' : 'Editar ejercicio'}>
@@ -157,9 +171,19 @@ export default function RutinaEditor() {
           <EjercicioForm
             key={edicion.ejercicio.id}
             inicial={edicion.ejercicio}
-            esNuevo={edicion.esNuevo}
-            posicion={posEdicion + 1}
-            total={diaDeEdicion?.ejercicios.length ?? 0}
+            enElDia={
+              edicion.esNuevo
+                ? undefined
+                : {
+                    posicion: posEdicion + 1,
+                    total: diaDeEdicion?.ejercicios.length ?? 0,
+                    onMover: (delta) => void correr(moverEjercicio(aId, rId, edicion.diaId, edicion.ejercicio.id, delta)),
+                    onBorrar: () => {
+                      setBorrarEj({ diaId: edicion.diaId, ejercicio: edicion.ejercicio })
+                      setEdicion(null)
+                    },
+                  }
+            }
             onCancelar={() => setEdicion(null)}
             onGuardar={async (e, opciones) => {
               try {
@@ -168,11 +192,6 @@ export default function RutinaEditor() {
               } catch (err) {
                 avisarError(err)
               }
-            }}
-            onMover={(delta) => correr(moverEjercicio(aId, rId, edicion.diaId, edicion.ejercicio.id, delta))}
-            onBorrar={() => {
-              setBorrarEj({ diaId: edicion.diaId, ejercicio: edicion.ejercicio })
-              setEdicion(null)
             }}
           />
         )}

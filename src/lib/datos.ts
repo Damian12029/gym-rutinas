@@ -88,7 +88,7 @@ export function ejercicioVacio(): Ejercicio {
 
 /**
  * Crea la rutina como activa; las anteriores quedan guardadas sin borrar lo anotado.
- * `delAlumno`: la carga el alumno desde su app (después la puede cambiar él, además del profe).
+ * `delAlumno`: la carga el alumno desde su app (después la puede borrar él, además del profe).
  */
 export async function crearRutina(alumnoId: string, nombre: string, dias: Dia[], { delAlumno = false }: { delAlumno?: boolean } = {}): Promise<string> {
   const rutina: Rutina = {

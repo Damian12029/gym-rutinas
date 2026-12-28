@@ -322,17 +322,19 @@ export function fusionarAlumnos(base: Alumno, otro: Alumno): Alumno {
 }
 
 /**
- * Lo que mandó el alumno, junto con lo que hay. Suyo es: las rutinas que cargó él y elegir cuál usa.
- * Lo demás (su nombre, las notas, las rutinas del profe) queda como en `base`, aunque la copia de su
+ * Lo que mandó el alumno, junto con lo que hay. Puede cargar rutinas, cambiar cualquiera (también las
+ * del profe: gana la que se tocó último) y elegir cuál usa. Borrar, solo las que cargó él. Lo demás
+ * (su nombre, las notas, quién cargó cada rutina) queda como en `base`, aunque la copia de su
  * teléfono sea vieja o diga otra cosa.
  */
 export function fusionarDelAlumno(base: Alumno, propuesto: Alumno): Alumno {
   const actuales = new Map(base.rutinas.map((r) => [r.id, r]))
   const rutinas = propuesto.rutinas.flatMap((r): Rutina[] => {
     const actual = actuales.get(r.id)
-    if (actual && !actual.delAlumno) return [{ ...actual, activa: r.activa }]
     // Una del profe que ya no está la borró el profe: no vuelve.
-    return r.delAlumno ? [r] : []
+    if (!actual) return r.delAlumno ? [r] : []
+    const { delAlumno: _, ...cambiada } = r
+    return [actual.delAlumno ? { ...cambiada, delAlumno: true } : cambiada]
   })
   const borradas = Object.entries(propuesto.rutinasBorradas ?? {}).filter(([id]) => actuales.get(id)?.delAlumno)
   return fusionarAlumnos(base, { ...base, rutinas, cuandoActiva: propuesto.cuandoActiva, rutinasBorradas: Object.fromEntries(borradas) })

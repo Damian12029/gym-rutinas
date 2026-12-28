@@ -20,24 +20,17 @@ function pasarA(destino: RefObject<HTMLInputElement | null>) {
 /** Formulario de alta/edición. Va dentro de una Hoja: se monta con los datos al abrirse. */
 export default function EjercicioForm({
   inicial,
-  esNuevo,
-  posicion,
-  total,
+  enElDia,
   onGuardar,
   onCancelar,
-  onMover,
-  onBorrar,
 }: {
   inicial: Ejercicio
-  esNuevo: boolean
-  /** Lugar actual en el día (desde 1); cambia al moverlo con la hoja abierta. */
-  posicion: number
-  total: number
+  /** Si ya está en el día (sin esto es uno nuevo): su lugar, desde 1, que cambia al moverlo con la hoja abierta. */
+  enElDia?: { posicion: number; total: number; onMover: (delta: number) => void; onBorrar: () => void }
   onGuardar: (e: Ejercicio, opciones: { esOtro: boolean }) => Promise<void>
   onCancelar: () => void
-  onMover: (delta: number) => void
-  onBorrar: () => void
 }) {
+  const esNuevo = !enElDia
   const [e, setE] = useState(inicial)
   const [esOtro, setEsOtro] = useState<boolean | null>(null)
   const [guardando, setGuardando] = useState(false)
@@ -194,19 +187,19 @@ export default function EjercicioForm({
         </Boton>
       </div>
 
-      {!esNuevo && (
+      {enElDia && (
         <div className="border-t border-borde pt-3">
           <p className="mb-2 text-xs text-texto-3">
-            Lugar {posicion} de {total} en el día. Subir y Bajar se aplican al instante.
+            Lugar {enElDia.posicion} de {enElDia.total} en el día. Subir y Bajar se aplican al instante.
           </p>
           <div className="flex items-center gap-2">
-            <Boton variante="secundario" className="h-11 flex-1 text-sm" disabled={posicion <= 1} onClick={() => onMover(-1)}>
+            <Boton variante="secundario" className="h-11 flex-1 text-sm" disabled={enElDia.posicion <= 1} onClick={() => enElDia.onMover(-1)}>
               <ArrowUp className="h-4 w-4" /> Subir
             </Boton>
-            <Boton variante="secundario" className="h-11 flex-1 text-sm" disabled={posicion >= total} onClick={() => onMover(1)}>
+            <Boton variante="secundario" className="h-11 flex-1 text-sm" disabled={enElDia.posicion >= enElDia.total} onClick={() => enElDia.onMover(1)}>
               <ArrowDown className="h-4 w-4" /> Bajar
             </Boton>
-            <Boton variante="peligro" className="h-11 flex-1 text-sm" onClick={onBorrar}>
+            <Boton variante="peligro" className="h-11 flex-1 text-sm" onClick={enElDia.onBorrar}>
               <Trash2 className="h-4 w-4" /> Borrar
             </Boton>
           </div>

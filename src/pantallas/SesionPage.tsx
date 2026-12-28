@@ -13,7 +13,7 @@ import {
   useRegistrosAlumno,
   type HistorialEjercicio,
 } from '../lib/consultas'
-import { activarRutina, guardarRegistro, type CambioRegistro } from '../lib/datos'
+import { activarRutina, ejercicioVacio, guardarEjercicio, guardarRegistro, type CambioRegistro } from '../lib/datos'
 import { cuandoNotaDe, cuandoSerie } from '../lib/protocolo'
 import { avisar, avisarError } from '../lib/aviso'
 import type { Ejercicio, Registro } from '../lib/tipos'
@@ -22,10 +22,11 @@ import { rutaAnterior } from '../lib/navegacion'
 import { entrarEnSala, rutaSesion, salirDeSala, useSala } from '../lib/sala'
 import { BarraSala } from '../componentes/Sala'
 import CampoPeso from '../componentes/CampoPeso'
+import EjercicioForm from '../componentes/EjercicioForm'
 import { IndicadorSinc } from '../componentes/EnLinea'
-import { puedeCambiar, useVista } from '../lib/vista'
+import { useVista } from '../lib/vista'
 import { claveEjercicio, diaSemana, esFechaISO, fechaCorta, formatoKg, leerPeso, pesoATexto, pesoMaximo } from '../lib/util'
-import { Boton, BotonIcono, Cargando, Encabezado, NoEncontrado, Pagina, Vacio, claseInput, cx, useIrA, useVolver } from '../componentes/ui'
+import { Boton, BotonIcono, Cargando, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, claseInput, cx, useIrA, useVolver } from '../componentes/ui'
 
 const MAX_SERIES = 10
 
@@ -39,6 +40,7 @@ export default function SesionPage() {
   const irA = useIrA()
   const navigate = useNavigate()
   const vista = useVista()
+  const [nuevo, setNuevo] = useState<Ejercicio | null>(null)
 
   const hoyISO = useHoy()
   const fechaParam = params.get('fecha')
@@ -88,8 +90,8 @@ export default function SesionPage() {
 
   /** La mira su dueño, con o sin profe: no hay lista de alumnos atrás. */
   const suya = vista !== 'profe'
-  const cambiable = puedeCambiar(vista, rutina)
   const inicio = suya ? `/alumno/${alumno.id}` : '/'
+  const editor = { to: `/alumno/${alumno.id}/rutina/${rutina.id}`, state: { diaId: dia.id } }
   const completos = contarCompletos(dia, [...deLaFecha.values()])
   const enSala = sala?.some((e) => e.alumnoId === alumno.id) ?? false
 
@@ -151,15 +153,9 @@ export default function SesionPage() {
         acciones={
           <>
             <IndicadorSinc />
-            {cambiable && (
-              <Link
-                to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
-                aria-label="Editar rutina"
-                className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2"
-              >
-                <Pencil className="h-5 w-5" />
-              </Link>
-            )}
+            <Link {...editor} aria-label="Editar rutina" className="flex h-11 w-11 items-center justify-center rounded-full text-texto-2 active:bg-sup-2">
+              <Pencil className="h-5 w-5" />
+            </Link>
             <Link
               to={`/alumno/${alumno.id}`}
               aria-label={suya ? 'Tus rutinas y tu progreso' : 'Ficha del alumno: progreso, rutinas y datos'}
@@ -239,32 +235,42 @@ export default function SesionPage() {
         </div>
 
         {dia.ejercicios.length === 0 ? (
-          <Vacio titulo="Este día no tiene ejercicios" texto={cambiable ? undefined : 'Tu profe todavía no los cargó.'}>
-            {cambiable && (
-              <Link
-                to={`/alumno/${alumno.id}/rutina/${rutina.id}`}
-                className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
-              >
-                <Pencil className="h-5 w-5" /> Cargar ejercicios
-              </Link>
-            )}
+          <Vacio titulo="Este día no tiene ejercicios">
+            <Link
+              {...editor}
+              className="inline-flex h-12 items-center gap-2 rounded-xl bg-acento-boton px-4 font-semibold text-sobre-acento active:bg-acento-fuerte"
+            >
+              <Pencil className="h-5 w-5" /> Cargar ejercicios
+            </Link>
           </Vacio>
         ) : (
-          <ol className="space-y-3">
-            {dia.ejercicios.map((e, i) => (
-              <TarjetaEjercicio
-                key={`${e.id}|${fecha}`}
-                alumnoId={alumno.id}
-                sala={esHoy ? { rutinaId: rutina.id, diaId: dia.id } : undefined}
-                ejercicio={e}
-                numero={i + 1}
-                fecha={fecha}
-                registro={deLaFecha.get(e.id)}
-                historial={historial.get(claveEjercicio(e.nombre))}
-                historia={historiaPorEjercicio.get(e.id) ?? []}
-              />
-            ))}
-          </ol>
+          <>
+            <ol className="space-y-3">
+              {dia.ejercicios.map((e, i) => (
+                <TarjetaEjercicio
+                  key={`${e.id}|${fecha}`}
+                  alumnoId={alumno.id}
+                  sala={esHoy ? { rutinaId: rutina.id, diaId: dia.id } : undefined}
+                  ejercicio={e}
+                  numero={i + 1}
+                  fecha={fecha}
+                  registro={deLaFecha.get(e.id)}
+                  historial={historial.get(claveEjercicio(e.nombre))}
+                  historia={historiaPorEjercicio.get(e.id) ?? []}
+                />
+              ))}
+            </ol>
+            <button
+              type="button"
+              onClick={() => setNuevo(ejercicioVacio())}
+              className="mt-3 flex h-14 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-borde font-semibold text-acento active:bg-acento-suave"
+            >
+              <Plus className="h-5 w-5" /> Agregar ejercicio
+            </button>
+            <Link {...editor} className="mt-1 flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-acento active:bg-acento-suave">
+              <Pencil className="h-4 w-4" /> Sacar ejercicios o agregar días
+            </Link>
+          </>
         )}
         <p className="mt-6 text-center text-xs text-texto-3">Lo que anotás se guarda solo.</p>
         {enSala && (
@@ -273,6 +279,23 @@ export default function SesionPage() {
           </Boton>
         )}
       </Pagina>
+
+      <Hoja abierta={!!nuevo} onCerrar={() => setNuevo(null)} titulo={`Nuevo ejercicio en ${dia.nombre}`}>
+        {nuevo && (
+          <EjercicioForm
+            inicial={nuevo}
+            onCancelar={() => setNuevo(null)}
+            onGuardar={async (e) => {
+              try {
+                await guardarEjercicio(alumno.id, rutina.id, dia.id, e)
+                setNuevo(null)
+              } catch (err) {
+                avisarError(err)
+              }
+            }}
+          />
+        )}
+      </Hoja>
     </>
   )
 }

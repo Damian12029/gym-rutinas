@@ -25,7 +25,10 @@ export function useVista(): Vista | undefined {
   return solo === undefined ? undefined : solo ? 'solo' : 'profe'
 }
 
-/** Las rutinas que armó el profe, el alumno las usa pero no las cambia. */
-export function puedeCambiar(vista: Vista, rutina: Rutina): boolean {
+/**
+ * Cambiar una rutina pueden todos: el alumno también la que cargó su profe, que ve los cambios.
+ * Borrarla entera, no: esa la borra solo el profe.
+ */
+export function puedeBorrarRutina(vista: Vista, rutina: Rutina): boolean {
   return vista !== 'alumno' || rutina.delAlumno === true
 }

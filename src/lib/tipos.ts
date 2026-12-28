@@ -24,7 +24,7 @@ export interface Rutina {
   creada: string
   activa: boolean
   dias: Dia[]
-  /** La cargó el alumno desde su app: la cambian él y el profe. Sin esto es del profe, y el alumno solo la usa. */
+  /** La cargó el alumno desde su app. Sin esto es del profe: el alumno la puede cambiar, pero no borrar. */
   delAlumno?: true
   /** Cuándo se tocó (ms). Si el profe y el alumno cambian rutinas a la vez, gana lo último rutina por rutina. */
   actualizado?: number

@@ -124,11 +124,10 @@ function PantallaVincular() {
                 <span className="font-semibold">···</span>) y <span className="font-semibold">Agregar a inicio</span>.{' '}
                 {codigoDelIcono() === vista.codigo ? (
                   <>
-                    Abrila desde el ícono y tocá <span className="font-semibold">Entrar</span>. Si abre vacía, tocá «¿Te pasaron un link o un código?» y
-                    escribí{' '}
+                    Abrila desde el ícono y tocá <span className="font-semibold">Entrar</span>. Si abre vacía, tocá «Tengo un código» y escribí{' '}
                   </>
                 ) : (
-                  'Al abrirla desde el ícono, tocá «¿Te pasaron un link o un código?» y escribí '
+                  'Al abrirla desde el ícono, tocá «Tengo un código» y escribí '
                 )}
                 <span className="font-mono font-semibold">{formatearCodigo(vista.codigo)}</span>
               </p>

@@ -262,7 +262,7 @@ function mismasSeries(a: (number | null)[], b: (number | null)[]): boolean {
  */
 export async function guardarRegistro(p: {
   alumnoId: string
-  ejercicio: Ejercicio
+  ejercicio: Pick<Ejercicio, 'id' | 'nombre' | 'series'>
   fecha: string
   cambio: CambioRegistro
   /** Si se anota hoy: el alumno entra (o sigue) en sala con ese día. */

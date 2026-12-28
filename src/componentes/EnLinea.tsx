@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Cloud, CloudOff, CloudUpload, Copy, Link2, Loader2, MonitorSmartphone, RefreshCw, Share2, Smartphone } from 'lucide-react'
 import { avisar, avisarError } from '../lib/aviso'
+import { compartirLink, copiarLink, puedeCompartirLinks } from '../lib/compartir'
 import { formatearCodigo, type RespuestaInvitacion } from '../lib/protocolo'
 import {
   API,
@@ -107,25 +108,7 @@ export function HojaCodigo({
   onCambiar?: () => void
 }) {
   const link = invitacion ? linkDeCodigo(invitacion.codigo) : ''
-  const puedeCompartir = typeof navigator.share === 'function'
-
-  async function copiar() {
-    try {
-      await navigator.clipboard.writeText(link)
-      avisar('Link copiado')
-    } catch {
-      avisar('No se pudo copiar: mantené apretado el link y copialo a mano', 'error')
-    }
-  }
-
-  async function compartir() {
-    try {
-      await navigator.share({ title: 'Rutinas', text: textoAlCompartir, url: link })
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return
-      await copiar()
-    }
-  }
+  const puedeCompartir = puedeCompartirLinks()
 
   return (
     <Hoja abierta={abierta} onCerrar={onCerrar} titulo={titulo} cerrarAlTocarFuera>
@@ -144,11 +127,11 @@ export function HojaCodigo({
           <p className="mt-3 select-all break-all text-center text-xs text-texto-3">{link}</p>
           <div className="mt-4 grid gap-2">
             {puedeCompartir && (
-              <Boton onClick={() => void compartir()}>
+              <Boton onClick={() => void compartirLink(link, textoAlCompartir)}>
                 <Share2 className="h-5 w-5" /> Mandar (WhatsApp, mail...)
               </Boton>
             )}
-            <Boton variante={puedeCompartir ? 'secundario' : 'primario'} onClick={() => void copiar()}>
+            <Boton variante={puedeCompartir ? 'secundario' : 'primario'} onClick={() => void copiarLink(link)}>
               <Copy className="h-5 w-5" /> Copiar link
             </Boton>
             <Boton variante="secundario" onClick={onCerrar}>

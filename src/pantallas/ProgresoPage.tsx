@@ -1,10 +1,13 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
+import CorregirSesion from '../componentes/CorregirSesion'
 import GraficoProgreso, { Minilinea } from '../componentes/GraficoProgreso'
+import { avisar } from '../lib/aviso'
 import { agruparPorEjercicio, useAlumno, useRegistrosAlumno, type HistorialEjercicio } from '../lib/consultas'
+import type { Alumno, Registro } from '../lib/tipos'
 import { claveEjercicio, diaSemana, fechaCorta, formatoKg, haceCuanto, pesoMaximo } from '../lib/util'
-import { Cargando, Encabezado, NoEncontrado, Pagina, Vacio, cx } from '../componentes/ui'
+import { Cargando, Encabezado, Hoja, NoEncontrado, Pagina, Vacio, cx, useVolver } from '../componentes/ui'
 
 interface Resumen {
   historial: HistorialEjercicio
@@ -109,17 +112,29 @@ export function ProgresoAlumno() {
   )
 }
 
+/** Las series que tiene el ejercicio, aunque ese día se hayan anotado menos. Si ya no está en ninguna rutina, las anotadas. */
+function seriesDe(alumno: Alumno, r: Registro): number {
+  const ejercicio = alumno.rutinas
+    .flatMap((x) => x.dias)
+    .flatMap((d) => d.ejercicios)
+    .find((e) => e.id === r.ejercicioId)
+  return Math.max(ejercicio?.series ?? 1, r.pesos.length)
+}
+
 export function ProgresoEjercicio() {
   const { alumnoId, clave } = useParams()
   const alumno = useAlumno(alumnoId)
   const registros = useRegistrosAlumno(alumnoId)
+  const irAtras = useVolver()
+  const [aCorregir, setACorregir] = useState<Registro | null>(null)
+  const [borroTodo, setBorroTodo] = useState(false)
 
   const resumen = useMemo(() => {
     const h = registros && clave ? agruparPorEjercicio(registros).get(clave) : undefined
     return h ? resumir(h) : null
   }, [registros, clave])
 
-  if (alumno === undefined || registros === undefined) return <Cargando />
+  if (alumno === undefined || registros === undefined || borroTodo) return <Cargando />
   if (!alumno) return <NoEncontrado texto="Ese alumno no existe o se borró." />
   const volver = `/alumno/${alumno.id}/progreso`
   if (!resumen) return <NoEncontrado texto="No hay nada anotado de ese ejercicio." volverA={volver} />
@@ -127,6 +142,18 @@ export function ProgresoEjercicio() {
   const { historial, maximos } = resumen
   const record = maximos.reduce<(typeof maximos)[number] | null>((m, x) => (!m || x.valor > m.valor ? x : m), null)
   const sesiones = [...historial.registros].reverse()
+
+  function alCorregir(borrada: boolean) {
+    if (borrada && aCorregir) {
+      avisar(`Se borró lo del ${fechaCorta(aCorregir.fecha)}`)
+      // Era lo único anotado: esta pantalla ya no tiene qué mostrar.
+      if (sesiones.length === 1) {
+        setBorroTodo(true)
+        irAtras(volver)
+      }
+    }
+    setACorregir(null)
+  }
 
   return (
     <>
@@ -151,27 +178,42 @@ export function ProgresoEjercicio() {
           </>
         )}
 
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-texto-3">Sesiones</h2>
+        <div className="mb-2 flex items-baseline justify-between gap-3">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-texto-3">Sesiones</h2>
+          <p className="text-xs text-texto-3">Tocá una para corregirla</p>
+        </div>
         <ul className="divide-y divide-borde overflow-hidden rounded-2xl border border-borde bg-sup">
           {sesiones.map((r) => {
             const max = pesoMaximo(r.pesos)
             return (
-              <li key={r.id} className="px-4 py-3">
-                <div className="flex items-baseline gap-3">
-                  <span className="w-20 shrink-0 text-sm text-texto-2">
-                    {diaSemana(r.fecha)} {fechaCorta(r.fecha)}
+              <li key={r.id}>
+                <button type="button" onClick={() => setACorregir(r)} className="block w-full px-4 py-3 text-left active:bg-sup-2">
+                  <span className="flex items-baseline gap-3">
+                    <span className="w-20 shrink-0 text-sm text-texto-2">
+                      {diaSemana(r.fecha)} {fechaCorta(r.fecha)}
+                    </span>
+                    <span className="min-w-0 flex-1 text-sm tabular-nums text-texto-2">
+                      {r.pesos.some((p) => p != null) ? r.pesos.map((p) => (p == null ? '–' : formatoKg(p))).join(' · ') : 'sin pesos'}
+                    </span>
+                    {max != null && <span className="shrink-0 font-semibold tabular-nums">{formatoKg(max)} kg</span>}
                   </span>
-                  <span className="min-w-0 flex-1 text-sm tabular-nums text-texto-2">
-                    {r.pesos.some((p) => p != null) ? r.pesos.map((p) => (p == null ? '–' : formatoKg(p))).join(' · ') : 'sin pesos'}
-                  </span>
-                  {max != null && <span className="shrink-0 font-semibold tabular-nums">{formatoKg(max)} kg</span>}
-                </div>
-                {r.nota && <p className="mt-1 pl-[5.75rem] text-xs italic text-texto-3">{r.nota}</p>}
+                  {r.nota && <span className="mt-1 block pl-[5.75rem] text-xs italic text-texto-3">{r.nota}</span>}
+                </button>
               </li>
             )
           })}
         </ul>
       </Pagina>
+
+      <Hoja
+        abierta={!!aCorregir}
+        onCerrar={() => setACorregir(null)}
+        titulo={aCorregir ? `Corregir el ${diaSemana(aCorregir.fecha)} ${fechaCorta(aCorregir.fecha)}` : ''}
+      >
+        {aCorregir && (
+          <CorregirSesion registro={aCorregir} series={seriesDe(alumno, aCorregir)} onListo={alCorregir} onCancelar={() => setACorregir(null)} />
+        )}
+      </Hoja>
     </>
   )
 }

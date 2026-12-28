@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { CalendarDays, Check, LogOut, MessageSquareText, Pencil, Plus, Trophy, TrendingUp, UserRound } from 'lucide-react'
 import {
@@ -21,6 +21,7 @@ import { useHoy } from '../lib/hooks'
 import { rutaAnterior } from '../lib/navegacion'
 import { entrarEnSala, rutaSesion, salirDeSala, useSala } from '../lib/sala'
 import { BarraSala } from '../componentes/Sala'
+import CampoPeso from '../componentes/CampoPeso'
 import { IndicadorSinc } from '../componentes/EnLinea'
 import { puedeCambiar, useVista } from '../lib/vista'
 import { claveEjercicio, diaSemana, esFechaISO, fechaCorta, formatoKg, leerPeso, pesoATexto, pesoMaximo } from '../lib/util'
@@ -300,16 +301,6 @@ function notaYaEnBase(registro: Registro | undefined, b: Borrador): boolean {
   return !!registro && cuandoNotaDe(registro) >= b.cuando
 }
 
-/** Enter en el teclado numérico pasa a la próxima serie, aunque sea del ejercicio siguiente. */
-function focoSiguiente(e: KeyboardEvent<HTMLInputElement>) {
-  if (e.key !== 'Enter') return
-  e.preventDefault()
-  const todos = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-peso]'))
-  const siguiente = todos[todos.indexOf(e.currentTarget) + 1]
-  if (siguiente) siguiente.focus()
-  else e.currentTarget.blur()
-}
-
 function TarjetaEjercicio({
   alumnoId,
   sala,
@@ -486,33 +477,18 @@ function TarjetaEjercicio({
       )}
 
       <div className="mt-3 grid grid-cols-4 gap-2">
-        {celdas.map((t, i) => {
-          const invalido = leerPeso(t) === undefined
-          const previo = anterior?.pesos[i]
-          return (
-            <label key={i} className="block">
-              <span className="mb-0.5 block text-center text-[11px] font-medium text-texto-3">Serie {i + 1}</span>
-              <input
-                data-peso
-                value={t}
-                onChange={(e) => cambiarPeso(i, e.target.value)}
-                onFocus={() => setEnFoco(i)}
-                onBlur={() => setEnFoco(null)}
-                onKeyDown={focoSiguiente}
-                inputMode="decimal"
-                enterKeyHint="next"
-                autoComplete="off"
-                placeholder={previo != null ? pesoATexto(previo) : 'kg'}
-                aria-label={`${ejercicio.nombre}, serie ${i + 1}, kilos`}
-                aria-invalid={invalido || undefined}
-                className={cx(
-                  'h-12 w-full rounded-xl border bg-sup-2 text-center text-lg font-semibold tabular-nums text-texto outline-none placeholder:font-normal placeholder:text-texto-3 focus:border-acento focus:bg-sup focus:ring-2 focus:ring-acento/25',
-                  invalido ? 'border-peligro' : 'border-transparent',
-                )}
-              />
-            </label>
-          )
-        })}
+        {celdas.map((t, i) => (
+          <CampoPeso
+            key={i}
+            ejercicio={ejercicio.nombre}
+            serie={i + 1}
+            valor={t}
+            onCambiar={(texto) => cambiarPeso(i, texto)}
+            onFocus={() => setEnFoco(i)}
+            onBlur={() => setEnFoco(null)}
+            placeholder={pesoATexto(anterior?.pesos[i]) || undefined}
+          />
+        ))}
         {series < MAX_SERIES && (
           <button
             type="button"

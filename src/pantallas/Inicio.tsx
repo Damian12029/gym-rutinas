@@ -107,8 +107,8 @@ export default function Inicio() {
               {API && (
                 <Opcion
                   icono={<Link2 className="h-5 w-5" />}
-                  titulo="¿Te pasaron un link o un código?"
-                  texto="Entrás con eso y aparece lo tuyo."
+                  titulo="Tengo un código"
+                  texto="El de tu profe o el de tu otro teléfono: aparece lo tuyo."
                   onElegir={() => navigate('/vincular')}
                 />
               )}

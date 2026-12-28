@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Download, RefreshCw, Share2, Smartphone, Upload } from 'lucide-react'
+import { Copy, Download, RefreshCw, Share2, Smartphone, Upload } from 'lucide-react'
 import { db, leerMeta } from '../lib/db'
 import { META_ULTIMA_COPIA, archivoDeCopia, armarCopia, leerCopia, marcarCopiaHecha, restaurarCopia, type Copia } from '../lib/copia'
 import { pedirPersistencia, usarParaMi } from '../lib/datos'
 import { avisar, avisarError } from '../lib/aviso'
+import { compartirLink, copiarLink, linkDeLaApp, puedeCompartirLinks } from '../lib/compartir'
 import { esIOS, estaInstalada, instalar, usePuedeInstalar } from '../lib/instalar'
 import { buscarActualizacion } from '../lib/actualizacion'
 import { fechaISO, fechaLarga, haceCuanto } from '../lib/util'
@@ -58,6 +59,32 @@ function DiagnosticoSinc() {
         ` · último a las ${new Date(d.ultima.cuando).toLocaleTimeString('es-AR')}, tardó ${d.ultima.ms} ms, bajó ${d.ultima.bajo}${d.ultima.mas ? ' y faltaba más' : ''}`}
       {motivos && ` · disparos: ${motivos}`}
     </p>
+  )
+}
+
+/** El link para otra persona. No es el de "Entrar desde la compu u otro teléfono", que abre los datos de uno. */
+function CompartirApp({ esProfe }: { esProfe: boolean }) {
+  const link = linkDeLaApp()
+  const puedeCompartir = puedeCompartirLinks()
+  return (
+    <>
+      <p className="text-sm text-texto-2">
+        {esProfe
+          ? 'Para otro profe o alguien que la quiera usar por su cuenta: arranca de cero y no ve nada de lo tuyo. A tus alumnos mandásela desde la ficha de cada uno, así les aparece su rutina.'
+          : 'Mandale este link a quien quieras: arranca de cero, con sus propias rutinas, y no ve nada de lo tuyo.'}
+      </p>
+      <p className="mt-3 select-all break-all text-sm font-semibold">{link}</p>
+      <div className="mt-4 grid gap-2">
+        {puedeCompartir && (
+          <Boton onClick={() => void compartirLink(link, 'Una app para llevar tus rutinas del gimnasio y anotar los pesos:')}>
+            <Share2 className="h-5 w-5" /> Mandar (WhatsApp, mail...)
+          </Boton>
+        )}
+        <Boton variante={puedeCompartir ? 'secundario' : 'primario'} onClick={() => void copiarLink(link)}>
+          <Copy className="h-5 w-5" /> Copiar link
+        </Boton>
+      </div>
+    </>
   )
 }
 
@@ -232,6 +259,10 @@ export default function Ajustes() {
             </p>
           </Seccion>
         )}
+
+        <Seccion titulo="Compartir la app">
+          <CompartirApp esProfe={yo?.rol === 'profe'} />
+        </Seccion>
 
         <Seccion titulo="Instalar en el teléfono">
           {instalada ? (

@@ -9,7 +9,8 @@ App web instalable (PWA) para llevar las rutinas del gimnasio y anotar el peso d
 - **Anotar**: en cada día, un casillero de kilos por serie. Muestra lo de la vez anterior y el récord, avisa cuando hay récord nuevo y se guarda solo.
 - **Tocar un alumno abre su día**: el que está haciendo o, si no empezó, el que le toca (el siguiente al último que anotó). Arriba hay pestañas para pasar a otro día; la ficha (progreso, rutinas, datos) está en el ícono de persona.
 - **Varios alumnos a la vez**: al anotar el primer peso del día, el alumno queda "en sala". Arriba de la pantalla de anotar hay un botón por alumno (con cuántos ejercicios lleva completos) para pasar de uno a otro con un toque, y cada uno vuelve a la altura donde estaba. "+ Alumno" suma a otro y va directo al día que le toca. En la lista de alumnos figuran como "Entrenando". Salen con "terminó por hoy" o solos después de 3 horas sin anotar.
-- **Progreso**: por ejercicio, el peso máximo de cada sesión en un gráfico y la lista de sesiones. Sigue sumando entre rutinas si el ejercicio se llama igual.
+- **Progreso**: por ejercicio, el peso máximo de cada sesión en un gráfico y la lista de sesiones. Sigue sumando entre rutinas si el ejercicio se llama igual. Tocando una sesión se corrigen los pesos y la nota de esa fecha; si queda vacía, se borra.
+- **Compartir la app** (Ajustes): el link sin código, para que otro la use por su cuenta. Es `VITE_DIRECCION`, en `.env.production`.
 - **Sin internet**: una vez abierta, funciona offline (service worker). Se actualiza sola al volver al frente con internet; en Ajustes figura la versión y hay un botón para buscar actualización.
 
 ## Dónde quedan los datos
